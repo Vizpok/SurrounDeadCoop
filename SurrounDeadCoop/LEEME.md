@@ -38,12 +38,15 @@ Se quitan con `PANTALLAS`, `LISTA_JUGADORES` y `MARCA_COMPANERO` en `Scripts/con
 - **Caer herido:** con alguien en pie, un golpe mortal no mata: el jugador se sienta en el suelo, no recibe daño y los zombis lo dejan. Si un compañero se **agacha a su lado 5 segundos**, se levanta con el 15 % de la vida. Si nadie llega en 60 segundos, muere. Conduciendo, o si cae el último en pie, se muere como siempre. Se ajusta en `config.lua`; manda lo que ponga el anfitrión.
 - **Aspecto de los jugadores:** el anfitrión cuenta a los demás qué cuerpo, ropa, cara y pelo lleva cada uno, y lo repite cada pocos segundos.
 - **Movimiento:** los personajes tienen prioridad en la red y el anfitrión acepta la posición que dice cada invitado. Entre desconocidos permitiría hacer trampas.
-- **Movimiento sin saltos:** cada invitado cuenta su velocidad real al anfitrión. Antes, si el anfitrión creía otra, recolocaba al personaje de golpe en cada paso.
-- **Durabilidad:** en la PC de un invitado el juego no encontraba la de sus objetos y los daba por rotos ("Item durability too low"). El mod la lee de su inventario.
+- **Movimiento sin saltos:** cada invitado cuenta su velocidad real al anfitrión. Antes, si el anfitrión creía otra, recolocaba al personaje de golpe en cada paso. Además el juego devuelve a cada invitado sus propios cambios de velocidad con un ping de retraso; el mod descarta esos ecos.
+- **Durabilidad:** en la PC de un invitado el juego no encontraba la de sus objetos y los daba por rotos ("Item durability too low"). El mod la lee de su inventario. La de lo que se lleva equipado, como el cuchillo inicial, solo la conoce el anfitrión: en ese caso el mod deja usarlo.
+- **Equipo puesto:** al ponerse una mochila o un arma, el juego le quita el choque solo en la PC del anfitrión, y el invitado tropezaba con la suya. El mod se lo quita también ahí.
+- **Texto pegado:** si un objeto desaparece mientras se le mira, el juego deja su aviso ("Interact") en pantalla. El mod lo quita.
 - **Sin cámara lenta en cooperativo:** el inventario y la pantalla de muerte frenaban la partida de todos.
 - **Vallas:** al saltar, el juego solo encoge el cuerpo en la PC de quien salta, y en la del anfitrión chocaba. El mod lo encoge también ahí.
 - **Objetos:** activa la replicación en las dos clases base de los objetos recogibles, de las que heredan las 704. Incluye las armas, así que sus funciones `SERVER_*` deberían poder viajar.
 - **Muerte del zombi:** en la PC del invitado hace la parte visual de `Death()`: caída, colisiones, sonido y animación. No da experiencia ni logros.
+- **Botín de los zombis:** al morir, el juego deja al zombi sin posición y Unreal borraba su cadáver de la PC del invitado a los 5 segundos. El mod lo mantiene mientras haya un invitado cerca y lo coloca donde lo ve el anfitrión. Vale también para los jefes.
 - **Zombis iguales:** el anfitrión cuenta al invitado la malla, el material, el tamaño y el tipo (reptador, velocista, gritón...) de cada zombi cercano. Lo repite cada pocos segundos, así que un envío perdido se corrige solo.
 - **Ataques a la vista:** el invitado ve los ataques, empujones y golpes recibidos de zombis y jefes. El daño lo decide solo el anfitrión: en la PC del invitado se anula el golpe que va dentro de la animación. Si no se pudiera anular, el mod no muestra la animación y avisa en el registro.
 
@@ -54,7 +57,7 @@ Se quitan con `PANTALLAS`, `LISTA_JUGADORES` y `MARCA_COMPANERO` en `Scripts/con
 - No hay lista de partidas ni invitación por Steam: se entra con el código. Solo está pensado para el valle.
 - No sincroniza los animales, los golpes cuerpo a cuerpo de los jugadores ni los contenedores ya saqueados.
 - En los zombis quedan diferencias: el blindaje de algunos perros, el nombre que sale al mirarlos ("Shambler" de más), el fuego y la explosión del granadero.
-- El cadáver puede quedar en una postura o un lugar algo distinto en cada PC.
+- El cadáver puede quedar en una postura distinta en cada PC, o hasta metro y medio más allá.
 
 ## Archivos
 | Archivo | Para qué |
@@ -66,9 +69,11 @@ Se quitan con `PANTALLAS`, `LISTA_JUGADORES` y `MARCA_COMPANERO` en `Scripts/con
 | `Scripts/codigo.lua` | Código propio y último código usado |
 | `Scripts/movimiento.lua` | Velocidad de cada invitado, suavizado y tiempo normal |
 | `Scripts/durabilidad.lua` | Durabilidad de los objetos de los invitados |
+| `Scripts/equipo.lua` | Que lo que se lleva puesto no choque |
+| `Scripts/interaccion.lua` | Quita el texto que se queda pegado |
 | `Scripts/objetos.lua` | Replicación de objetos |
 | `Scripts/zombis.lua` | Muerte del zombi |
-| `Scripts/zombis_red.lua` | Aspecto y ataques de los zombis |
+| `Scripts/zombis_red.lua` | Aspecto, ataques y cadáveres de los zombis |
 | `Scripts/jugadores_red.lua` | Aspecto de los jugadores |
 | `Scripts/heridos.lua` | Caer herido y reanimar |
 | `Scripts/progreso.lua` | Protege las habilidades y estadísticas del anfitrión |
@@ -101,7 +106,10 @@ En partida individual el mod no cambia los objetos uno a uno, pero sí deja acti
 ## Lo que hay que confirmar con dos jugadores
 - Que la ropa y la cara se ven bien en las otras PCs, también al cambiarse.
 - Que los demás se mueven con fluidez en la pantalla del anfitrión. En su Ctrl+F8, "velocidades recibidas" debe tener una por invitado.
-- Que los invitados pueden usar armas y herramientas. En su Ctrl+F8, "leidas del inventario" debe subir; si solo suben las "supuestas", la durabilidad no es la real.
+- Que los invitados pueden usar armas y herramientas, también el cuchillo inicial. En su Ctrl+F8 deben subir "leidas del inventario" o "supuestas" (lo equipado).
+- Que con ping alto el invitado corre sin tirones. En su Ctrl+F8, "ecos descartados" debe subir.
+- Que quien lleva mochila no se traba. En el Ctrl+F8 del invitado, "sin choque" debe ser mayor que cero.
+- Que los invitados pueden registrar a los zombis muertos pasados 5 segundos. En el Ctrl+F8 del anfitrión, "cadaveres conservados" debe subir.
 - Que cada uno ve solo su muerte y reaparece sin afectar a los demás.
 - La sala de espera del invitado.
 - Caer herido y reanimar, y que la postura en el suelo se ve bien en las otras PCs.

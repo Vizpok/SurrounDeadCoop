@@ -10,6 +10,8 @@ local JugadoresRed = require("jugadores_red")
 local Heridos = require("heridos")
 local Movimiento = require("movimiento")
 local Durabilidad = require("durabilidad")
+local Equipo = require("equipo")
+local Interaccion = require("interaccion")
 local Conexion = require("conexion")
 local Pantallas = require("pantallas")
 
@@ -118,7 +120,11 @@ if Config.CONEXION then
     for tipo, accion in pairs(Conexion.alNacer) do
         despuesDeNacer[tipo] = function(actor, _, _, modo)
             if tipo == "jugador" and modo == "anfitrion" and Config.HERIDOS then Heridos.enganchar() end
-            if tipo == "jugador" and modo == "invitado" then Durabilidad.enganchar() end
+            if tipo == "jugador" then Movimiento.enganchar() end
+            if tipo == "jugador" and modo == "invitado" then
+                Durabilidad.enganchar()
+                Movimiento.suavizar(actor)
+            end
             accion(actor, modo)
         end
     end
@@ -126,6 +132,15 @@ if Config.CONEXION then
     Movimiento.engancharMensajes()
     LoopInGameThreadWithDelay(Movimiento.REVISION_MS, Conexion.revisarMovimiento)
     LoopInGameThreadWithDelay(Conexion.REVISION_MS, Conexion.revisar)
+    LoopInGameThreadWithDelay(Equipo.REVISION_MS, function()
+        U.intentar("revisar el equipo", function()
+            if Conexion.estado().modo == "invitado" then Equipo.revisar(Conexion.cuerpos()) end
+        end)
+    end)
+
+    LoopInGameThreadWithDelay(Interaccion.REVISION_MS, function()
+        U.intentar("revisar textos", function() Conexion.conCuerpoPropio(Interaccion.revisar) end)
+    end)
 
     local function tecla(cual, nombre, accion, sinControl)
         local function pulsada()
@@ -163,6 +178,8 @@ RegisterLoadMapPreHook(function()
     Heridos.reiniciar()
     Pantallas.reiniciar()
     Movimiento.reiniciar()
+    Equipo.reiniciar()
+    Interaccion.reiniciar()
     Conexion.reiniciar()
 end)
 
@@ -181,6 +198,8 @@ RegisterKeyBind(Key.F8, { ModifierKey.CONTROL }, function()
     U.log(Heridos.resumen())
     U.log(Movimiento.resumen())
     U.log(Durabilidad.resumen())
+    U.log(Equipo.resumen())
+    U.log(Interaccion.resumen())
     U.log(Conexion.resumen())
 end)
 

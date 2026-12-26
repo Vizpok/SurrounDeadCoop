@@ -29,9 +29,13 @@ local function alConsultar(componente, uid, durabilidad)
     if durabilidad:get() ~= 0 or U.modo(componente) ~= "invitado" then return end
     local g = uid:get()
     local id = { A = g.A, B = g.B, C = g.C, D = g.D }
-    if id.A == 0 and id.B == 0 and id.C == 0 and id.D == 0 then return end -- no lleva nada
+    -- Quien apunta que objeto lleva cada uno es el anfitrion, y no lo cuenta: el juego pregunta
+    -- aqui por un objeto "sin nombre". Solo pregunta despues de ver que lleva algo en la mano.
+    local sinNombre = id.A == 0 and id.B == 0 and id.C == 0 and id.D == 0
     local valor
-    U.intentar("leer durabilidad del inventario", function() valor = enElInventario(componente, id) end)
+    if not sinNombre then
+        U.intentar("leer durabilidad del inventario", function() valor = enElInventario(componente, id) end)
+    end
     if valor then cuenta.inventario = cuenta.inventario + 1 else cuenta.supuestas = cuenta.supuestas + 1 end
     durabilidad:set(valor or ENTERO)
 end

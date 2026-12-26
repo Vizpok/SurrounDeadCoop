@@ -712,6 +712,15 @@ function Conexion.revisarMovimiento()
     end)
 end
 
+-- accion(mando, cuerpo) con los de esta PC, solo si esta jugando en cooperativo.
+function Conexion.conCuerpoPropio(accion)
+    local gi = instancia()
+    if not gi or pendiente or U.modo(gi) == "solo" then return end
+    local propio = gs():GetPlayerController(gi, 0)
+    local cuerpo = U.valido(propio) and propio:K2_GetPawn()
+    if cuerpo and esJugador(cuerpo) then accion(propio, cuerpo) end
+end
+
 -- Milisegundos que tarda en ir y volver un mensaje entre ese jugador y el anfitrion; nil si no
 -- se sabe. El anfitrion no tiene (no viaja): en la PC de un invitado, para el vale el propio.
 local function ping(ficha, miFicha)

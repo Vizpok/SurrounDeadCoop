@@ -21,12 +21,15 @@ local GOLPE = "/Game/Animations/Notifies/AnimNotify_BeginEvent"
 
 -- Tipos de mensaje. Los que llevan zombi van siempre justo antes de los que no.
 local ASPECTO, MALLA, MATERIAL, ANIMADO, MONTAJE = 1, 2, 3, 4, 5
+local CADAVER_X, CADAVER_Y, CADAVER_Z = 11, 12, 13
 
 -- El juego decide el tipo de zombi entre 1 y 1,25 s despues de nacer.
 local EDAD_MINIMA_MS = 2000
 local REPETIR_MS = 10000
 local PRIMERAS_VECES = 3        -- las primeras repeticiones van seguidas
 local REPETIR_PRIMERAS_MS = 2000
+local CAIDA_MS = 1500           -- lo que tarda un muerto en quedarse quieto
+local CADAVER_LEJOS = 150       -- centimetros; menos diferencia no se nota ni estorba
 local MAXIMO_POR_REVISION = 12  -- demasiados mensajes juntos cortarian la conexion
 
 -- El numero que viaja es la posicion en esta lista (0 = normal).
@@ -40,7 +43,7 @@ local OPORTUNIDADES = { "Crawler", "Sprinter", "UltraRadiated", "Acidic", "Grena
 local SIN_PIERNA = { { "calf_l", "Foot_R" }, { "calf_r", "Foot_L" } }
 local GRITON = { "lowerarm_l", "lowerarm_r", "Jaw" }
 
-local propios     -- anfitrion: [nombre] = { actor, edad, espera, envios, cerca, tipo, montaje, posicion }
+local propios     -- anfitrion: [nombre] = { actor, edad, espera, envios, cerca, tipo, montaje, posicion, muerto, fijo }
 local recibidos   -- invitado:  [nombre] = { actor, edad, tipo }
 local elegido     -- invitado:  { zombi, valor } del ultimo mensaje con zombi
 local cuenta
@@ -48,7 +51,7 @@ local golpesBloqueados = false -- true cuando es seguro reproducir ataques en el
 
 function Red.reiniciar()
     propios, recibidos, elegido = {}, {}, nil
-    cuenta = { aspectos = 0, animaciones = 0, recibidos = 0, vistas = 0, golpes = 0 }
+    cuenta = { aspectos = 0, animaciones = 0, recibidos = 0, vistas = 0, golpes = 0, fijos = 0, movidos = 0 }
 end
 Red.reiniciar()
 
@@ -119,6 +122,10 @@ local function desempaquetar(v)
     return { ancho = ancho / 200, alto = alto / 200, tipo = tipo, pierna = pierna, ojos = ojos == 1 }
 end
 
+-- Un punto del mapa, en centimetros, como numero sin signo.
+local CERO = math.floor(Correo.VALOR_MAXIMO / 2)
+local function aNumero(cm) return math.max(0, math.min(Correo.VALOR_MAXIMO, math.floor(cm + 0.5) + CERO)) end
+
 local function enviarAspecto(z, mandos)
     local zombi, malla = z.actor, z.actor.Mesh
     -- Se averigua en vida y se recuerda: al morir el juego borra algunas pistas.
@@ -139,6 +146,10 @@ local function enviarAspecto(z, mandos)
         if U.valido(forma) then grupo[#grupo + 1] = { MALLA, 0, forma } end
         if material then grupo[#grupo + 1] = { MATERIAL, 0, material } end
         Correo.enviar(mando, grupo)
+        if z.muerto then
+            local p = malla:K2_GetComponentLocation()
+            Correo.enviar(mando, { { CADAVER_X, aNumero(p.X), zombi }, { CADAVER_Y, aNumero(p.Y) }, { CADAVER_Z, aNumero(p.Z) } })
+        end
     end
     cuenta.aspectos = cuenta.aspectos + 1
 end
@@ -154,12 +165,26 @@ local function cercanos(zombi, invitados)
     return #lista > 0 and lista or nil
 end
 
+-- Al morir, el actor queda en 0,0,0: Unreal lo cree lejisimos y a los 5 segundos lo borra de
+-- la PC del invitado, con su botin. Mientras haya un invitado cerca, se le obliga a enviarlo.
+local function cuidarCadaver(z)
+    if z.actor["IsDead?"] ~= true then return end
+    if not z.muerto then
+        z.muerto, z.envios, z.espera = true, 0, CAIDA_MS -- contar donde ha caido
+    end
+    local fijo = z.cerca ~= nil
+    if fijo == (z.fijo or false) then return end
+    z.actor.bAlwaysRelevant, z.fijo = fijo, fijo
+    if fijo then cuenta.fijos = cuenta.fijos + 1 end
+end
+
 local function revisarPropio(nombre, z, invitados, puedeEnviar)
     if not U.valido(z.actor) then propios[nombre] = nil return false end
     z.edad = z.edad + Red.REVISION_ASPECTO_MS
     z.espera = z.espera - Red.REVISION_ASPECTO_MS
     local antes = z.cerca
     z.cerca = #invitados > 0 and cercanos(z.actor, invitados) or nil
+    cuidarCadaver(z)
     if not z.cerca then return false end
     if not antes then z.envios, z.espera = 0, 0 end -- al volver a verlo, desde el principio
     if not Config.ASPECTO_ZOMBI or not puedeEnviar or z.espera > 0 or z.edad < EDAD_MINIMA_MS then return false end
@@ -173,7 +198,12 @@ end
 function Red.revisar(invitados)
     for nombre, r in pairs(recibidos) do
         r.edad = r.edad + Red.REVISION_ASPECTO_MS
-        if not U.valido(r.actor) then recibidos[nombre] = nil end
+        if not U.valido(r.actor) then
+            recibidos[nombre] = nil
+        elseif not r.master and not r.registrable and r.actor["IsDead?"] == true then
+            -- Los jefes: su muerte ya se ve, pero sin esto el juego no deja registrarlos.
+            r.registrable, r.actor.Dead = true, true
+        end
     end
     local nombres, enviados = {}, 0
     for nombre in pairs(propios) do nombres[#nombres + 1] = nombre end
@@ -335,6 +365,27 @@ recibir[MATERIAL] = function(_, material)
     end)
 end
 
+-- Cada PC tira el cuerpo a su manera. Si cae en otro sitio, el invitado no lo encuentra.
+recibir[CADAVER_X] = function(x, zombi)
+    elegido = nil
+    if zombi and recibidos[zombi:GetFullName()] then elegido = { zombi = zombi, x = x - CERO } end
+end
+
+recibir[CADAVER_Y] = function(y) if elegido then elegido.y = y - CERO end end
+
+recibir[CADAVER_Z] = function(z)
+    local e = elegido
+    elegido = nil
+    if not e or not e.y or not U.valido(e.zombi) or e.zombi["IsDead?"] ~= true then return end
+    paso("sitio del cadaver", function()
+        local malla = e.zombi.Mesh
+        local p, d = malla:K2_GetComponentLocation(), { X = e.x, Y = e.y, Z = z - CERO }
+        if (p.X - d.X) ^ 2 + (p.Y - d.Y) ^ 2 + (p.Z - d.Z) ^ 2 <= CADAVER_LEJOS ^ 2 then return end
+        malla:K2_SetWorldLocation(d, false, {}, true)
+        cuenta.movidos = cuenta.movidos + 1
+    end)
+end
+
 recibir[ANIMADO] = function(ms, zombi)
     elegido = nil
     if zombi and recibidos[zombi:GetFullName()] then elegido = { zombi = zombi, inicio = ms / 1000 } end
@@ -392,9 +443,9 @@ function Red.resumen()
     local a, b = 0, 0
     for _ in pairs(propios) do a = a + 1 end
     for _ in pairs(recibidos) do b = b + 1 end
-    return string.format("zombis en red: %d propios, %d aspectos y %d animaciones enviados (anfitrion); "
-        .. "%d recibidos, %d aspectos aplicados, %d animaciones vistas, %d golpes anulados (invitado)",
-        a, cuenta.aspectos, cuenta.animaciones, b, cuenta.recibidos, cuenta.vistas, cuenta.golpes)
+    return string.format("zombis en red: %d propios, %d aspectos y %d animaciones enviados, %d cadaveres conservados (anfitrion); "
+        .. "%d recibidos, %d aspectos aplicados, %d animaciones vistas, %d golpes anulados, %d cadaveres recolocados (invitado)",
+        a, cuenta.aspectos, cuenta.animaciones, cuenta.fijos, b, cuenta.recibidos, cuenta.vistas, cuenta.golpes, cuenta.movidos)
 end
 
 return Red
