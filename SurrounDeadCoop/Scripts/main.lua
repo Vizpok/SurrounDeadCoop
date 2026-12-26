@@ -8,6 +8,8 @@ local Correo = require("correo")
 local ZombisRed = require("zombis_red")
 local JugadoresRed = require("jugadores_red")
 local Heridos = require("heridos")
+local Movimiento = require("movimiento")
+local Durabilidad = require("durabilidad")
 local Conexion = require("conexion")
 local Pantallas = require("pantallas")
 
@@ -116,10 +118,13 @@ if Config.CONEXION then
     for tipo, accion in pairs(Conexion.alNacer) do
         despuesDeNacer[tipo] = function(actor, _, _, modo)
             if tipo == "jugador" and modo == "anfitrion" and Config.HERIDOS then Heridos.enganchar() end
+            if tipo == "jugador" and modo == "invitado" then Durabilidad.enganchar() end
             accion(actor, modo)
         end
     end
     Conexion.engancharNiveles()
+    Movimiento.engancharMensajes()
+    LoopInGameThreadWithDelay(Movimiento.REVISION_MS, Conexion.revisarMovimiento)
     LoopInGameThreadWithDelay(Conexion.REVISION_MS, Conexion.revisar)
 
     local function tecla(cual, nombre, accion, sinControl)
@@ -157,6 +162,7 @@ RegisterLoadMapPreHook(function()
     JugadoresRed.reiniciar()
     Heridos.reiniciar()
     Pantallas.reiniciar()
+    Movimiento.reiniciar()
     Conexion.reiniciar()
 end)
 
@@ -173,6 +179,8 @@ RegisterKeyBind(Key.F8, { ModifierKey.CONTROL }, function()
     U.log(ZombisRed.resumen())
     U.log(JugadoresRed.resumen())
     U.log(Heridos.resumen())
+    U.log(Movimiento.resumen())
+    U.log(Durabilidad.resumen())
     U.log(Conexion.resumen())
 end)
 

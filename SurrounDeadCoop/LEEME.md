@@ -25,8 +25,8 @@ En red local, sin los servidores de Steam: `RED_LOCAL = true` en el anfitrión y
 - **Sala de espera:** quién está y si ha terminado de cargar. Al invitado se le quita sola cuando recibe su personaje.
 - **Pantalla de muerte propia**, solo para quien muere. Sustituye a la del juego, cuyo botón borra los personajes de todos.
 - **Avisos** arriba, en el centro: partida abierta, no se pudo conectar, el otro ha muerto, conexión perdida...
-- **Lista** a la derecha: nombre del compañero, distancia o si ha muerto.
-- **Marca** con su nombre sobre el personaje.
+- **Lista** a la derecha: nombre del compañero, distancia (o si ha muerto) y ping.
+- **Marca** con su nombre, distancia y ping sobre el personaje. El ping es el de cada uno con el anfitrión; al lado del nombre del anfitrión, cada invitado ve el suyo.
 
 Se quitan con `PANTALLAS`, `LISTA_JUGADORES` y `MARCA_COMPANERO` en `Scripts/config.lua`. En partida individual solo aparece el botón del menú.
 
@@ -38,6 +38,9 @@ Se quitan con `PANTALLAS`, `LISTA_JUGADORES` y `MARCA_COMPANERO` en `Scripts/con
 - **Caer herido:** con alguien en pie, un golpe mortal no mata: el jugador se sienta en el suelo, no recibe daño y los zombis lo dejan. Si un compañero se **agacha a su lado 5 segundos**, se levanta con el 15 % de la vida. Si nadie llega en 60 segundos, muere. Conduciendo, o si cae el último en pie, se muere como siempre. Se ajusta en `config.lua`; manda lo que ponga el anfitrión.
 - **Aspecto de los jugadores:** el anfitrión cuenta a los demás qué cuerpo, ropa, cara y pelo lleva cada uno, y lo repite cada pocos segundos.
 - **Movimiento:** los personajes tienen prioridad en la red y el anfitrión acepta la posición que dice cada invitado. Entre desconocidos permitiría hacer trampas.
+- **Movimiento sin saltos:** cada invitado cuenta su velocidad real al anfitrión. Antes, si el anfitrión creía otra, recolocaba al personaje de golpe en cada paso.
+- **Durabilidad:** en la PC de un invitado el juego no encontraba la de sus objetos y los daba por rotos ("Item durability too low"). El mod la lee de su inventario.
+- **Sin cámara lenta en cooperativo:** el inventario y la pantalla de muerte frenaban la partida de todos.
 - **Vallas:** al saltar, el juego solo encoge el cuerpo en la PC de quien salta, y en la del anfitrión chocaba. El mod lo encoge también ahí.
 - **Objetos:** activa la replicación en las dos clases base de los objetos recogibles, de las que heredan las 704. Incluye las armas, así que sus funciones `SERVER_*` deberían poder viajar.
 - **Muerte del zombi:** en la PC del invitado hace la parte visual de `Death()`: caída, colisiones, sonido y animación. No da experiencia ni logros.
@@ -46,6 +49,7 @@ Se quitan con `PANTALLAS`, `LISTA_JUGADORES` y `MARCA_COMPANERO` en `Scripts/con
 
 ## Qué no hace
 - El invitado no conserva nada: empieza con el equipo de una partida nueva, y al salir lo pierde todo.
+- Las armas de los invitados no se desgastan al usarlas.
 - **Vehículos:** quien conduce se ve de pie en la carretera y el coche no se mueve para los demás. Sin arreglar.
 - No hay lista de partidas ni invitación por Steam: se entra con el código. Solo está pensado para el valle.
 - No sincroniza los animales, los golpes cuerpo a cuerpo de los jugadores ni los contenedores ya saqueados.
@@ -60,13 +64,15 @@ Se quitan con `PANTALLAS`, `LISTA_JUGADORES` y `MARCA_COMPANERO` en `Scripts/con
 | `Scripts/pantallas.lua` | Botón del menú, sala de espera, pantalla de muerte, panel, avisos, lista y marca |
 | `Scripts/interfaz.lua` | Piezas con las que se dibujan las pantallas |
 | `Scripts/codigo.lua` | Código propio y último código usado |
+| `Scripts/movimiento.lua` | Velocidad de cada invitado, suavizado y tiempo normal |
+| `Scripts/durabilidad.lua` | Durabilidad de los objetos de los invitados |
 | `Scripts/objetos.lua` | Replicación de objetos |
 | `Scripts/zombis.lua` | Muerte del zombi |
 | `Scripts/zombis_red.lua` | Aspecto y ataques de los zombis |
 | `Scripts/jugadores_red.lua` | Aspecto de los jugadores |
 | `Scripts/heridos.lua` | Caer herido y reanimar |
 | `Scripts/progreso.lua` | Protege las habilidades y estadísticas del anfitrión |
-| `Scripts/correo.lua` | Mensajes del anfitrión al invitado, en cola para no cortar la conexión |
+| `Scripts/correo.lua` | Mensajes del anfitrión al invitado, en cola para no cortar la conexión, y peticiones del invitado al anfitrión |
 | `Scripts/main.lua` | Une todo y registra los avisos de UE4SS |
 | `Scripts/util.lua` | Funciones comunes |
 
@@ -94,7 +100,8 @@ En partida individual el mod no cambia los objetos uno a uno, pero sí deja acti
 
 ## Lo que hay que confirmar con dos jugadores
 - Que la ropa y la cara se ven bien en las otras PCs, también al cambiarse.
-- Que los demás se mueven con fluidez. La causa de los tirones no está demostrada: se han corregido las dos más probables.
+- Que los demás se mueven con fluidez en la pantalla del anfitrión. En su Ctrl+F8, "velocidades recibidas" debe tener una por invitado.
+- Que los invitados pueden usar armas y herramientas. En su Ctrl+F8, "leidas del inventario" debe subir; si solo suben las "supuestas", la durabilidad no es la real.
 - Que cada uno ve solo su muerte y reaparece sin afectar a los demás.
 - La sala de espera del invitado.
 - Caer herido y reanimar, y que la postura en el suelo se ve bien en las otras PCs.

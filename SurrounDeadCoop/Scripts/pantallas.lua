@@ -14,6 +14,7 @@ Pantallas.MARCAS_MS = 33
 local AVISO_MS = 7000
 local ALTURA_MARCA = 110 -- centimetros sobre el centro del personaje
 
+local menuVisto          -- el ultimo menu encontrado, para no buscarlo otra vez
 local menuHecho          -- nombre del ultimo menu al que se le puso el boton
 local panel              -- { ventana, cual, muerto, estado, codigo, raton }
 local salaVista = false  -- la sala del anfitrion ya ha salido sola en este mapa
@@ -23,7 +24,7 @@ local lineas, otros = nil, {}
 
 -- Unreal destruye las ventanas al cambiar de mapa.
 function Pantallas.reiniciar()
-    menuHecho, panel, hud, lineas, otros = nil, nil, nil, nil, {}
+    menuVisto, menuHecho, panel, hud, lineas, otros = nil, nil, nil, nil, nil, {}
     salaVista = false
     I.olvidarBotones()
 end
@@ -53,9 +54,11 @@ local function cualToca(e)
     return e.enPartida and "jugandoSolo" or "inicio"
 end
 
+local function conPing(j) return j.ping and "  " .. j.ping .. " ms" or "" end
+
 local function jugadoresEnSala()
     local texto = {}
-    for _, j in ipairs(Conexion.sala()) do texto[#texto + 1] = j.nombre .. "  -  " .. j.estado end
+    for _, j in ipairs(Conexion.sala()) do texto[#texto + 1] = j.nombre .. "  -  " .. j.estado .. conPing(j) end
     return #texto > 0 and table.concat(texto, "\n") or "..."
 end
 
@@ -241,9 +244,9 @@ local function describirJugadores(e)
             local m = distancia(e.cuerpo, j.cuerpo)
             local h = Heridos.estado(j.cuerpo)
             donde = m .. " m" .. (h and "  (herido)" or "")
-            otros[#otros + 1] = { nombre = j.nombre, cuerpo = j.cuerpo, metros = m, herido = h }
+            otros[#otros + 1] = { nombre = j.nombre, cuerpo = j.cuerpo, metros = m, herido = h, ping = j.ping }
         end
-        texto[#texto + 1] = j.nombre .. "  -  " .. donde
+        texto[#texto + 1] = j.nombre .. "  -  " .. donde .. conPing(j)
     end
     if #texto == 1 then texto[2] = e.modo == "anfitrion" and "Esperando a los demás" or "Entrando..." end
     return table.concat(texto, "\n")
@@ -309,7 +312,7 @@ function Pantallas.moverMarcas()
             m.texto:SetVisibility(delante and I.SOLO_VER or I.OCULTO)
             if delante then
                 m.hueco:SetPosition({ X = punto.X, Y = punto.Y })
-                local nuevo = j.nombre .. "  " .. j.metros .. " m"
+                local nuevo = j.nombre .. "  " .. j.metros .. " m" .. conPing(j)
                 if j.herido then nuevo = nuevo .. "\nHERIDO  " .. j.herido.segundos .. " s" end
                 if m.ultimo ~= nuevo then
                     m.ultimo = nuevo
@@ -322,9 +325,14 @@ end
 
 -- Menu principal --------------------------------------------------------------
 
-local function revisarMenu(gi)
+-- Buscar el menu es caro: jugando, o en la partida de otro, no hace falta.
+local function revisarMenu(gi, e)
+    if U.valido(menuVisto) and menuVisto:IsInViewport() then return end
+    menuVisto = nil
+    if e.enPartida or e.muerto or e.modo == "invitado" then return end
     local menu = FindFirstOf("MenuWidget_C")
     if not U.valido(menu) or not menu:IsInViewport() then return end
+    menuVisto = menu
     local nombre = menu:GetFullName()
     if nombre == menuHecho then return end
     menuHecho = nombre -- un solo intento por menu; F7 abre el panel igualmente
@@ -334,9 +342,9 @@ end
 function Pantallas.revisar()
     local gi = Conexion.instancia()
     if not gi then return end
-    U.intentar("boton del menu", function() revisarMenu(gi) end)
     U.intentar("pantallas", function()
         local e = Conexion.estado()
+        U.intentar("boton del menu", function() revisarMenu(gi, e) end)
         revisarPanel(e)
         revisarHud(gi, e)
     end)

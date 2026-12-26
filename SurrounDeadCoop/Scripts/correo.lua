@@ -104,4 +104,27 @@ function Correo.recibir(nuevas)
     end)
 end
 
+-- Del invitado al anfitrion: una orden y un texto corto. Unreal trae esta funcion para mandar
+-- ordenes de consola al anfitrion; en el juego publicado llega, pero no hace nada con ella.
+local PETICION = "/Script/Engine.PlayerController:ServerExecRPC"
+local ordenes, escuchando = {}, false
+
+function Correo.pedir(mando, orden, texto) mando:ServerExecRPC("coop " .. orden .. " " .. texto) end
+
+-- accion(mando del invitado, texto). El texto viene de otra PC: hay que comprobarlo siempre.
+function Correo.atender(orden, accion)
+    assert(not ordenes[orden], "orden repetida")
+    ordenes[orden] = accion
+    if escuchando then return end
+    escuchando = true
+    U.intentar("enganchar peticiones", function()
+        RegisterHook(PETICION, function(contexto, mensaje)
+            U.intentar("atender peticion", function()
+                local cual, texto = mensaje:get():ToString():match("^coop (%a+) (.*)$")
+                if cual and ordenes[cual] then ordenes[cual](contexto:get(), texto) end
+            end)
+        end)
+    end)
+end
+
 return Correo

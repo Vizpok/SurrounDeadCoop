@@ -8,6 +8,7 @@
 local U = require("util")
 local Config = require("config")
 local Progreso = require("progreso")
+local Movimiento = require("movimiento")
 
 local Conexion = {}
 
@@ -33,6 +34,7 @@ local LIMPIEZAS = 10 -- revisiones tras un cruce: la interfaz sobrante tarda en 
 
 local pendiente, mapaCargado, fuiInvitado = nil, false, false -- pendiente: "crear", "unirse" o "salir"
 local conectandoMs, enMenu = 0, 0
+local menuVisto, rondas = nil, 0
 local ajustesPropios -- los de su partida individual, para devolverlos al volver
 local mandos, sueltos, cuerpoPropio, miCuerpo
 local hooksDeReaparecer = false
@@ -40,6 +42,7 @@ local limpiezas = 0
 local muerto        -- nil, "elegir" o "reapareciendo": lo que le toca ver a ESTE jugador
 local esperaMs = 0
 local ratonPropio = false -- anfitrion: si tenia el raton a la vista en la ultima revision
+local miradas, vueltas, ratonAntes = 0, 0, false -- cuando buscar la pantalla de muerte del juego
 Conexion.pantallaDeMuerte = false -- true si hay quien dibuje una propia
 
 function Conexion.reiniciar()
@@ -49,8 +52,9 @@ function Conexion.reiniciar()
     miCuerpo = nil     -- invitado: nombre de su personaje actual
     muerto = nil
     Progreso.reiniciar()
-    enMenu = 0
+    enMenu, menuVisto = 0, nil
     limpiezas = 0
+    miradas, vueltas, ratonAntes = 0, 0, false
 end
 Conexion.reiniciar()
 
@@ -62,17 +66,36 @@ end
 local function gs() return biblioteca("/Script/Engine.Default__GameplayStatics") end
 local function guardado() return biblioteca("/Script/EasyMultiSave.Default__EMSFunctionLibrary") end
 
+-- FindFirstOf y FindAllOf recorren TODOS los objetos del juego: cada llamada puede notarse
+-- como un tiron. Nada que se repita varias veces por segundo debe usarlos.
+local giConocida -- la misma desde que arranca el juego hasta que se cierra
 local function instancia()
-    local gi = FindFirstOf("SD_GameInstance_C")
-    return U.valido(gi) and gi or nil
+    if not U.valido(giConocida) then giConocida = FindFirstOf("SD_GameInstance_C") end
+    return U.valido(giConocida) and giConocida or nil
 end
 
 Conexion.instancia = instancia
 
+-- En el menu, Unreal puede dar un cuerpo de relleno (una camara voladora): no cuenta.
+local function enJuego(cuerpo)
+    if not U.existe(cuerpo) then return false end
+    local nombre = cuerpo:GetFullName()
+    return not nombre:find("^DefaultPawn ") and not nombre:find("^SpectatorPawn ")
+end
+
 -- true cuando alguien que ya jugaba lleva varias revisiones con el menu principal delante.
-local function haVueltoAlMenu(jugaba)
-    local menu = jugaba and FindFirstOf("MenuWidget_C")
-    enMenu = menu and U.valido(menu) and menu:IsInViewport() and enMenu + 1 or 0
+-- Con personaje y sin raton a la vista no puede estar en el menu. Si no, se busca cada 2 s; una
+-- vez encontrado, basta con preguntarle a el.
+local function haVueltoAlMenu(jugaba, propio)
+    if not jugaba or (enJuego(propio:K2_GetPawn()) and propio.bShowMouseCursor ~= true) then
+        enMenu = 0
+        return false
+    end
+    if not (U.valido(menuVisto) and menuVisto:IsInViewport()) then
+        rondas = rondas + 1
+        menuVisto = rondas % 4 == 0 and FindFirstOf("MenuWidget_C") or nil
+    end
+    enMenu = U.valido(menuVisto) and menuVisto:IsInViewport() and enMenu + 1 or 0
     if enMenu < 3 then return false end
     enMenu = 0
     return true
@@ -298,6 +321,7 @@ local function crearCuerpo(g, centro)
         noGuardar(nuevo)
         destacar(nuevo)
         fiarseDe(nuevo, true)
+        Movimiento.suavizar(nuevo)
         g.mando:Possess(nuevo)
         if not mismo(g.mando:K2_GetPawn(), nuevo) then error("el juego no acepto el cambio") end
     end)
@@ -345,7 +369,7 @@ end
 -- habilidades. Si el muerto es un invitado, al anfitrion se le devuelve todo.
 local function cuidarAlAnfitrion(propio)
     local actual = propio:K2_GetPawn()
-    if U.existe(actual) then
+    if enJuego(actual) then
         if not mismo(actual, cuerpoPropio) and esJugador(actual) then destacar(actual) end
         cuerpoPropio = actual
     end
@@ -357,6 +381,7 @@ local function cuidarAlAnfitrion(propio)
     end
     if not vivo(cuerpoPropio) then return end
     if nuevaMuerte then
+        miradas = 4
         if not U.existe(actual) then propio:Possess(cuerpoPropio) end
         U.intentar("devolver el progreso", function() Progreso.reponer(propio) end)
         if ratonPropio then modoRaton(propio, true) end
@@ -372,6 +397,7 @@ end
 local function quitarInterfacesSobrantes()
     if limpiezas <= 0 or not esJugador(cuerpoPropio) then return end
     limpiezas = limpiezas - 1
+    if limpiezas % 3 ~= 0 then return end -- mirar es caro: cuatro veces en cinco segundos bastan
     for clase, buena in pairs({ BP_Ingame_C = cuerpoPropio.InGameUI, ScopesUI_C = cuerpoPropio.ScopesUI }) do
         for _, w in ipairs(U.valido(buena) and FindAllOf(clase) or {}) do
             if w:IsInViewport() and not mismo(w, buena) then w:RemoveFromParent() end
@@ -398,7 +424,7 @@ local function revisarAnfitrion(gi)
     if not U.valido(propio) then return end
     -- Al volver al menu, el juego borra tambien el personaje del invitado, que se quedaria
     -- en una partida vacia. Se cierra para los dos; sin invitados, sigue abierta.
-    if haVueltoAlMenu(cuerpoPropio) and hayInvitado() then return Conexion.salir() end
+    if haVueltoAlMenu(cuerpoPropio, propio) and hayInvitado() then return Conexion.salir() end
     U.intentar("cuidar al anfitrion", function() cuidarAlAnfitrion(propio) end)
     U.intentar("quitar interfaces sobrantes", quitarInterfacesSobrantes)
     for nombre, g in pairs(mandos) do
@@ -487,6 +513,20 @@ end
 
 -- Muerte y reaparicion de cada jugador -------------------------------------------
 
+-- Buscar la pantalla de muerte del juego es caro. Al salir enciende el raton: se mira al encenderse, y de tarde en tarde por
+-- si ya lo estaba.
+local function tocaMirar(propio, vive)
+    local raton = propio.bShowMouseCursor == true
+    if (raton and not ratonAntes) or (vive and muerto) then miradas = 4 end
+    ratonAntes, vueltas = raton, vueltas + 1
+    if miradas > 0 then
+        miradas = miradas - 1
+        return true
+    end
+    if not vive and not muerto and (cuerpoPropio or miCuerpo) then return true end
+    return raton and vueltas % 10 == 0
+end
+
 -- El boton "Respawn" del juego borra los personajes de TODOS antes de crear el nuevo. Por
 -- eso su pantalla se cambia por una propia que solo toca al que ha muerto.
 local function revisarMuerte(gi)
@@ -494,8 +534,7 @@ local function revisarMuerte(gi)
     local propio = gs():GetPlayerController(gi, 0)
     if not U.valido(propio) then return end
     local vive = vivo(propio:K2_GetPawn())
-    local primera = FindFirstOf("RespawnScreen_C")
-    if U.valido(primera) then
+    if tocaMirar(propio, vive) then
         for _, w in ipairs(FindAllOf("RespawnScreen_C") or {}) do
             if w:IsInViewport() then
                 w:RemoveFromParent()
@@ -544,7 +583,9 @@ end
 local function revisarInvitado(gi)
     if gi["AllowSaving?"] then gi["AllowSaving?"] = false end
     -- Si vuelve al menu desde la pausa, el juego lo deja conectado: se corta del todo.
-    if haVueltoAlMenu(miCuerpo) then return Conexion.salir() end
+    local propio = gs():GetPlayerController(gi, 0)
+    if not U.valido(propio) then return end
+    if haVueltoAlMenu(miCuerpo, propio) then return Conexion.salir() end
     for i = #sueltos, 1, -1 do
         local s = sueltos[i]
         s.ms = s.ms + Conexion.REVISION_MS
@@ -555,8 +596,7 @@ local function revisarInvitado(gi)
             U.intentar("quitar personaje suelto", function() s.actor:K2_DestroyActor() end)
         end
     end
-    local propio = gs():GetPlayerController(gi, 0)
-    local cuerpo = U.valido(propio) and propio:K2_GetPawn()
+    local cuerpo = propio:K2_GetPawn()
     -- Vuelve a pasar con otro personaje cada vez que el invitado reaparece.
     if cuerpo and esJugador(cuerpo) and not cuerpo:HasAuthority() and cuerpo:GetFullName() ~= miCuerpo then
         alTenerCuerpo(propio, cuerpo)
@@ -635,6 +675,7 @@ function Conexion.revisar()
         -- Mientras conecta, Unreal ya se considera invitado, pero sigue en su menu.
         elseif modo == "invitado" and not pendiente then revisarInvitado(gi) end
         if modo ~= "solo" and not pendiente then
+            Movimiento.tiempoNormal(gi)
             U.intentar("revisar la muerte", function() revisarMuerte(gi) end)
         end
     end)
@@ -654,11 +695,35 @@ function Conexion.estado()
         conCuerpo = miCuerpo ~= nil,
         muerto = muerto,
         conPuntoPropio = muerto ~= nil and propio.RespawnPointEnabled == true,
-        enPartida = U.valido(FindFirstOf("BP_PlayerCharacter_C")),
+        enPartida = esJugador(cuerpo) or U.existe(cuerpoPropio),
     }
 end
 
--- Los demas jugadores, en cualquiera de las dos PCs: lista de { nombre, cuerpo, muerto }.
+-- Varias veces por segundo, para el movimiento: solo lo imprescindible.
+function Conexion.revisarMovimiento()
+    U.intentar("revisar movimiento", function()
+        local gi = instancia()
+        if not gi or pendiente then return end
+        local modo = U.modo(gi)
+        if modo == "solo" then return end
+        local propio = gs():GetPlayerController(gi, 0)
+        if not U.valido(propio) then return end
+        Movimiento.revisar(modo, propio, propio:K2_GetPawn(), esJugador)
+    end)
+end
+
+-- Milisegundos que tarda en ir y volver un mensaje entre ese jugador y el anfitrion; nil si no
+-- se sabe. El anfitrion no tiene (no viaja): en la PC de un invitado, para el vale el propio.
+local function ping(ficha, miFicha)
+    local ms = 0
+    U.intentar("leer el ping", function()
+        ms = ficha:GetPingInMilliseconds()
+        if ms < 1 and U.valido(miFicha) then ms = miFicha:GetPingInMilliseconds() end
+    end)
+    return ms >= 1 and math.floor(ms + 0.5) or nil
+end
+
+-- Los demas jugadores, en cualquiera de las dos PCs: lista de { nombre, cuerpo, muerto, ping }.
 function Conexion.companeros()
     local lista, gi = {}, instancia()
     local partida, propio = gi and gs():GetGameState(gi), gi and gs():GetPlayerController(gi, 0)
@@ -669,7 +734,8 @@ function Conexion.companeros()
         if U.valido(j) and not mismo(j, propio.PlayerState) then
             local cuerpo = j.PawnPrivate
             cuerpo = U.valido(cuerpo) and cuerpo or nil
-            lista[#lista + 1] = { nombre = j:GetPlayerName():ToString(), cuerpo = cuerpo, muerto = not vivo(cuerpo) }
+            lista[#lista + 1] = { nombre = j:GetPlayerName():ToString(), cuerpo = cuerpo, muerto = not vivo(cuerpo),
+                ping = ping(j, propio.PlayerState) }
         end
     end
     return lista
@@ -691,7 +757,7 @@ function Conexion.sala()
         local j = jugadores[i]
         if U.valido(j) then
             local estado = U.existe(j.PawnPrivate) and "jugando" or valles[j:GetFullName()] or "en la sala"
-            lista[#lista + 1] = { nombre = j:GetPlayerName():ToString(), estado = estado }
+            lista[#lista + 1] = { nombre = j:GetPlayerName():ToString(), estado = estado, ping = ping(j) }
         end
     end
     return lista
