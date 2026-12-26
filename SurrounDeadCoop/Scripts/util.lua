@@ -59,4 +59,27 @@ function U.modo(contexto)
     return "invitado"
 end
 
+-- Segundos desde que arranco el juego. Aparte para poder adelantarlo en las pruebas.
+U.reloj = os.clock
+
+-- "/Game/.../DA_X.DA_X", sin el nombre de la clase delante.
+function U.ruta(objeto) return objeto:GetFullName():match("^%S+ (.+)$") end
+
+U.PERSONAJE = "/Game/Blueprints/BP_PlayerCharacter.BP_PlayerCharacter_C"
+
+function U.esPersonaje(actor)
+    local clase = U.buscar(U.PERSONAJE)
+    return clase ~= nil and U.existe(actor) and actor:IsA(clase) == true
+end
+
+-- El personaje que mueve esta PC.
+function U.esMio(actor) return U.esPersonaje(actor) and actor:IsLocallyControlled() == true end
+
+-- En la PC del anfitrion: el personaje de otro jugador. Sin mando (en un vehiculo) no cuenta.
+function U.deInvitado(actor)
+    return U.esPersonaje(actor) and U.valido(actor.Controller) and not actor.Controller:IsLocalController()
+end
+
+function U.distancia(p, q) return math.sqrt((p.X - q.X) ^ 2 + (p.Y - q.Y) ^ 2 + (p.Z - q.Z) ^ 2) end
+
 return U

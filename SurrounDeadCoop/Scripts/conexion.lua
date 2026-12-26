@@ -9,6 +9,7 @@ local U = require("util")
 local Config = require("config")
 local Progreso = require("progreso")
 local Movimiento = require("movimiento")
+local Ganchos = require("ganchos")
 
 local Conexion = {}
 
@@ -16,7 +17,7 @@ Conexion.CLASES = {
     nivel   = "/Game/Levels/PersistentLevel.PersistentLevel_C",
     valle   = "/Game/Levels/LongdownValley.LongdownValley_C",
     mando   = "/Game/Blueprints/BP_PlayerController.BP_PlayerController_C",
-    jugador = "/Game/Blueprints/BP_PlayerCharacter.BP_PlayerCharacter_C",
+    jugador = U.PERSONAJE,
 }
 Conexion.REVISION_MS = 500
 
@@ -30,6 +31,9 @@ local NO_SI_CHOCA, ESCALA = 3, 1 -- ajustar el sitio y, si no cabe, no crearlo; 
 local SIN_CUERPO_MS = 3000 -- lo que se espera antes de dar otro a quien se ha quedado sin el
 local REPETIR_REAPARECER_MS = 8000
 local VELOCIDAD = 200000 -- bytes por segundo y jugador; el juego trae la mitad
+local VECES_POR_SEGUNDO = 1000 -- tope de envios; los de verdad los marca la velocidad del juego
+local ESPERA_MAPA_MS = 2000
+local ESCONDIDO = 1 -- ESlateVisibility::Collapsed
 local LIMPIEZAS = 10 -- revisiones tras un cruce: la interfaz sobrante tarda en salir
 
 local pendiente, mapaCargado, fuiInvitado = nil, false, false -- pendiente: "crear", "unirse" o "salir"
@@ -112,10 +116,7 @@ local function vivo(cuerpo)
     return not (ok and muerto == true)
 end
 
-local function esJugador(cuerpo)
-    local clase = U.buscar(Conexion.CLASES.jugador)
-    return clase ~= nil and U.existe(cuerpo) and cuerpo:IsA(clase)
-end
+local esJugador = U.esPersonaje
 
 -- Al guardar, el personaje escribe su aspecto, posicion e inventario en la partida.
 -- Sin esto, el del invitado pisaria los del anfitrion. El juego usa la misma llamada.
@@ -172,6 +173,13 @@ local function ampliarConexion()
     biblioteca("/Script/Engine.Default__Player").ConfiguredInternetSpeed = VELOCIDAD
 end
 
+-- Unreal junta los envios en 30 tandas por segundo, y el invitado no manda su movimiento mas a
+-- menudo de lo que pide el juego: son hasta 33 ms de retraso de mas en cada sentido.
+local function quitarTopes(motor)
+    biblioteca("/Script/SteamSockets.Default__SteamSocketsNetDriver").MaxNetTickRate = 0 -- 0 = sin tope
+    motor.NetClientTicksPerSecond = VECES_POR_SEGUNDO
+end
+
 -- El juego configura "SteamSockets.SteamSocketsNetDriver", sin "/Script/": Unreal 5.6 no
 -- encuentra la clase y no puede abrir partidas ni conectarse. Se corrige solo en memoria.
 local function corregirControlador()
@@ -183,6 +191,7 @@ local function corregirControlador()
         if definiciones[i].DefName:ToString() == "GameNetDriver" then
             definiciones[i].DriverClassName = FName(CONTROLADOR)
             U.intentar("ampliar la conexion", ampliarConexion)
+            U.intentar("quitar topes de la conexion", function() quitarTopes(motor) end)
             return
         end
     end
@@ -252,6 +261,7 @@ local function destacar(cuerpo)
         cuerpo.bAlwaysRelevant = true
         cuerpo.NetPriority = 10
     end)
+    U.intentar("frecuencia del personaje", function() cuerpo:SetNetUpdateFrequency(VECES_POR_SEGUNDO) end)
 end
 
 -- Al correr, el juego avisa de la velocidad con mensajes que se pueden perder: las dos PCs
@@ -266,10 +276,12 @@ local function fiarseDe(cuerpo, si)
 end
 
 -- Saltar una valla o trepar es la excepcion: ahi el juego coloca al personaje desde el
--- anfitrion y el invitado tiene que obedecer. Ademas el juego solo encoge el cuerpo en la PC
--- de quien salta; en la del anfitrion seguia entero y chocaba con la valla.
+-- anfitrion y el invitado tiene que obedecer. Ademas el cuerpo tiene que encogerse igual en las
+-- dos PCs (la del invitado, en movimiento.lua) o choca con la valla en una de ellas.
 local VOLANDO = 5
 local TRAS_TREPAR_MS = 1000
+local TREPAR_MAXIMO_MS = 3500 -- si dura mas, se perdio el aviso de que ha terminado
+local ANDANDO = 1
 local hookDeTrepar = false
 
 local function alCambiarMovimiento(cuerpo, movimiento)
@@ -277,7 +289,7 @@ local function alCambiarMovimiento(cuerpo, movimiento)
         if g.invitado and g.cuerpo and mismo(g.cuerpo, cuerpo) then
             local trepa = movimiento == VOLANDO
             fiarseDe(cuerpo, false)
-            g.trepa, g.trasTrepar = trepa, TRAS_TREPAR_MS
+            g.trepa, g.trasTrepar, g.trepandoMs = trepa, TRAS_TREPAR_MS, 0
             -- Medidas del propio juego al saltar y al terminar.
             cuerpo.CapsuleComponent:SetCapsuleSize(trepa and 15 or 30, trepa and 30 or 82, true)
         end
@@ -294,7 +306,20 @@ local function engancharTrepar()
     end)
 end
 
+-- Sin el aviso de que ha terminado, el invitado se quedaria flotando.
+local function rescatarDeTrepar(g)
+    if not g.trepa or not U.existe(g.cuerpo) then return end
+    g.trepandoMs = g.trepandoMs + Conexion.REVISION_MS
+    if g.trepandoMs < TREPAR_MAXIMO_MS or g.cuerpo["ClimbingLadder?"] == true then return end
+    if g.cuerpo.CharacterMovement.MovementMode ~= VOLANDO then return end
+    U.log("El invitado seguía trepando: se le devuelve al suelo.")
+    g.cuerpo.CharacterMovement:SetMovementMode(ANDANDO, 0)
+    g.cuerpo.CapsuleComponent:SetCapsuleSize(30, 82, true)
+    g.trepa, g.trasTrepar = false, TRAS_TREPAR_MS
+end
+
 local function revisarTrepar(g)
+    U.intentar("rescatar al que trepa", function() rescatarDeTrepar(g) end)
     if not g.trasTrepar or g.trepa then return end
     g.trasTrepar = g.trasTrepar - Conexion.REVISION_MS
     if g.trasTrepar > 0 then return end
@@ -419,12 +444,22 @@ local function hayInvitado() -- conectado, aunque ya no tenga personaje
     return false
 end
 
+-- "Suicidarse", en la pausa del anfitrion, borra los personajes de TODOS. El juego crea ese
+-- menu de nuevo cada vez que se abre.
+local function esconderSuicidio(propio)
+    if not hayInvitado() then return end
+    local hud = propio:GetHUD()
+    local menu = U.valido(hud) and hud.PauseMenu
+    if U.valido(menu) and U.valido(menu.Suicide) then menu.Suicide:SetVisibility(ESCONDIDO) end
+end
+
 local function revisarAnfitrion(gi)
     local propio = gs():GetPlayerController(gi, 0)
     if not U.valido(propio) then return end
     -- Al volver al menu, el juego borra tambien el personaje del invitado, que se quedaria
     -- en una partida vacia. Se cierra para los dos; sin invitados, sigue abierta.
     if haVueltoAlMenu(cuerpoPropio, propio) and hayInvitado() then return Conexion.salir() end
+    U.intentar("esconder suicidarse", function() esconderSuicidio(propio) end)
     U.intentar("cuidar al anfitrion", function() cuidarAlAnfitrion(propio) end)
     U.intentar("quitar interfaces sobrantes", quitarInterfacesSobrantes)
     for nombre, g in pairs(mandos) do
@@ -568,6 +603,17 @@ end
 
 -- Invitado --------------------------------------------------------------------
 
+-- El juego solo prepara el mapa en la PC del anfitrion: al pulsar M, el invitado se quedaba sin
+-- interfaz y con el raton suelto. Las marcas de los sitios se piden cuando el mapa ya existe.
+local function prepararMapa(cuerpo)
+    local mapa = cuerpo.MinimapSystemComponent
+    if U.valido(mapa.MapWidget) then return end
+    mapa:Event_ConstructMap()
+    Ganchos.despues(ESPERA_MAPA_MS, "marcar los sitios del mapa", function()
+        for _, p in ipairs(FindAllOf("BP_POIManager_C") or {}) do p:RespawnMarker() end
+    end)
+end
+
 local function alTenerCuerpo(propio, cuerpo)
     miCuerpo = cuerpo:GetFullName()
     U.aviso("Ya tienes personaje.")
@@ -578,6 +624,7 @@ local function alTenerCuerpo(propio, cuerpo)
     end)
     -- El juego hace esto al dar personaje, pero solo en la PC del anfitrion.
     U.intentar("raton y teclado", function() modoRaton(propio, false) end)
+    U.intentar("preparar el mapa", function() prepararMapa(cuerpo) end)
 end
 
 local function revisarInvitado(gi)

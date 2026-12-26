@@ -15,10 +15,15 @@ Objetos.BASES = {
       clase   = "/Game/Inventory/Items/BP_SkeletalMeshPickup.BP_SkeletalMeshPickup_C" },
 }
 
+-- Cofres, taquillas, coches...: hay miles en el mapa y casi nunca cambian, pero el juego los
+-- repasa 100 veces por segundo cada uno.
+Objetos.CONTENEDOR = "/Game/Inventory/Containers/BP_LootContainer.BP_LootContainer_C"
+local FRECUENCIA_CONTENEDOR = 5
+
 local cuenta, clasesVistas
 
 function Objetos.reiniciar()
-    cuenta = { anfitrion = 0, invitadoOk = 0, invitadoSueltos = 0, clasesTarde = 0 }
+    cuenta = { anfitrion = 0, invitadoOk = 0, invitadoSueltos = 0, clasesTarde = 0, contenedores = 0 }
     clasesVistas = {}
 end
 Objetos.reiniciar()
@@ -98,10 +103,18 @@ function Objetos.alNacer(actor, clase, ruta, modo)
     end
 end
 
+function Objetos.alNacerContenedor(actor, _, _, modo)
+    if modo ~= "anfitrion" then return end
+    U.intentar("frecuencia del contenedor", function()
+        actor:SetNetUpdateFrequency(FRECUENCIA_CONTENEDOR)
+        cuenta.contenedores = cuenta.contenedores + 1
+    end)
+end
+
 function Objetos.resumen()
     return string.format(
-        "objetos: %d replicados (anfitrion), %d recibidos y %d sueltos (invitado), %d clases preparadas tarde",
-        cuenta.anfitrion, cuenta.invitadoOk, cuenta.invitadoSueltos, cuenta.clasesTarde)
+        "objetos: %d replicados y %d contenedores (anfitrion), %d recibidos y %d sueltos (invitado), %d clases preparadas tarde",
+        cuenta.anfitrion, cuenta.contenedores, cuenta.invitadoOk, cuenta.invitadoSueltos, cuenta.clasesTarde)
 end
 
 function Objetos.cuenta() return cuenta end

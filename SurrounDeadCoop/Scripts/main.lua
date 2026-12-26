@@ -10,6 +10,13 @@ local JugadoresRed = require("jugadores_red")
 local Heridos = require("heridos")
 local Movimiento = require("movimiento")
 local Durabilidad = require("durabilidad")
+local Ganchos = require("ganchos")
+local Combate = require("combate")
+local Inventario = require("inventario")
+local Puertas = require("puertas")
+local Mundo = require("mundo")
+local Medico = require("medico")
+local Agua = require("agua")
 local Equipo = require("equipo")
 local Interaccion = require("interaccion")
 local Conexion = require("conexion")
@@ -26,7 +33,11 @@ for _, nombre in ipairs(NECESARIAS) do
     end
 end
 
--- Clasifica cada clase una sola vez: "objeto", "zombi", "jefe", una de Conexion.CLASES o false.
+-- Clasifica cada clase una sola vez: "objeto", "zombi", "jefe", "contenedor", "puerta", una
+-- de Puertas.ELECTRICAS, una de Conexion.CLASES o false.
+local SUELTAS = { zombi = Zombis.CLASE, jefe = ZombisRed.JEFE, contenedor = Objetos.CONTENEDOR,
+    puerta = Puertas.CLASE }
+for tipo, p in pairs(Puertas.ELECTRICAS) do SUELTAS[tipo] = p.clase end
 local tipos = {}
 local function clasificar(clase, ruta)
     local tipo = tipos[ruta]
@@ -36,13 +47,11 @@ local function clasificar(clase, ruta)
             local c = U.buscar(base.clase)
             if c and clase:IsChildOf(c) then tipo = "objeto" end
         end
-        local z = U.buscar(Zombis.CLASE)
-        if z and clase:IsChildOf(z) then tipo = "zombi" end
-        local j = U.buscar(ZombisRed.JEFE)
-        if j and clase:IsChildOf(j) then tipo = "jefe" end
-        for nombre, rutaClase in pairs(Conexion.CLASES) do
-            local c = U.buscar(rutaClase)
-            if c and clase:IsChildOf(c) then tipo = nombre end
+        for _, lista in ipairs({ SUELTAS, Conexion.CLASES }) do
+            for nombre, rutaClase in pairs(lista) do
+                local c = U.buscar(rutaClase)
+                if c and clase:IsChildOf(c) then tipo = nombre end
+            end
         end
         tipos[ruta] = tipo
     end
@@ -67,7 +76,7 @@ end
 local despuesDeNacer = {}
 
 if Config.REPLICAR_OBJETOS then
-    RegisterBeginPlayPreHook(alNacer({ objeto = Objetos.alNacer }))
+    RegisterBeginPlayPreHook(alNacer({ objeto = Objetos.alNacer, contenedor = Objetos.alNacerContenedor }))
     ExecuteInGameThread(Objetos.prepararClases)
 end
 
@@ -85,10 +94,14 @@ if zombisEnRed then
     if Config.ATAQUES_ZOMBI then
         LoopInGameThreadWithDelay(Config.REVISION_ANIMACION_MS, ZombisRed.revisarAnimaciones)
     end
-    despuesDeNacer.jefe = function(actor, _, _, modo) ZombisRed.alNacer(actor, modo) end
+    despuesDeNacer.jefe = function(actor, clase, _, modo)
+        if modo == "invitado" then Movimiento.suavizarClase(clase) end
+        ZombisRed.alNacer(actor, modo)
+    end
 end
 if Config.MUERTE_ZOMBI or zombisEnRed then
-    despuesDeNacer.zombi = function(actor, _, _, modo)
+    despuesDeNacer.zombi = function(actor, clase, _, modo)
+        if modo == "invitado" then Movimiento.suavizarClase(clase) end
         if Config.MUERTE_ZOMBI then Zombis.alNacer(actor, modo) end
         if zombisEnRed then ZombisRed.alNacer(actor, modo) end
     end
@@ -118,18 +131,45 @@ end
 if Config.CONEXION then
     LoopInGameThreadWithDelay(Correo.REPARTO_MS, Correo.repartir)
     for tipo, accion in pairs(Conexion.alNacer) do
-        despuesDeNacer[tipo] = function(actor, _, _, modo)
+        despuesDeNacer[tipo] = function(actor, clase, _, modo)
             if tipo == "jugador" and modo == "anfitrion" and Config.HERIDOS then Heridos.enganchar() end
             if tipo == "jugador" then Movimiento.enganchar() end
             if tipo == "jugador" and modo == "invitado" then
                 Durabilidad.enganchar()
                 Movimiento.suavizar(actor)
+                Movimiento.suavizarClase(clase)
             end
             accion(actor, modo)
         end
     end
     Conexion.engancharNiveles()
     Movimiento.engancharMensajes()
+    Combate.enganchar()
+    Inventario.enganchar()
+    Puertas.enganchar(Conexion.invitados)
+    Mundo.enganchar()
+    Medico.enganchar()
+    despuesDeNacer.puerta = Puertas.alNacer
+    for tipo in pairs(Puertas.ELECTRICAS) do despuesDeNacer[tipo] = Puertas.alNacerElectrica(tipo) end
+    LoopInGameThreadWithDelay(Ganchos.ESPERAS_MS, Ganchos.pasarTiempo)
+    LoopInGameThreadWithDelay(Ganchos.REVISION_MS, function()
+        U.intentar("revisar avisos del juego", function()
+            local modo = Conexion.estado().modo
+            if modo ~= "solo" then Ganchos.revisar(modo) end
+        end)
+    end)
+    LoopInGameThreadWithDelay(Puertas.REVISION_MS, function()
+        U.intentar("revisar puertas", function()
+            local modo = Conexion.estado().modo
+            if modo ~= "solo" then Puertas.revisar(modo, Conexion.invitados()) end
+        end)
+    end)
+    LoopInGameThreadWithDelay(Medico.REVISION_MS, function()
+        U.intentar("revisar salud", function() Medico.revisar(Conexion.estado().modo, Conexion.invitados()) end)
+    end)
+    LoopInGameThreadWithDelay(Agua.REVISION_MS, function()
+        U.intentar("revisar el agua", function() Conexion.conCuerpoPropio(Agua.revisar) end)
+    end)
     LoopInGameThreadWithDelay(Movimiento.REVISION_MS, Conexion.revisarMovimiento)
     LoopInGameThreadWithDelay(Conexion.REVISION_MS, Conexion.revisar)
     LoopInGameThreadWithDelay(Equipo.REVISION_MS, function()
@@ -180,12 +220,20 @@ RegisterLoadMapPreHook(function()
     Movimiento.reiniciar()
     Equipo.reiniciar()
     Interaccion.reiniciar()
+    Ganchos.reiniciar()
+    Combate.reiniciar()
+    Inventario.reiniciar()
+    Puertas.reiniciar()
+    Mundo.reiniciar()
+    Medico.reiniciar()
+    Agua.reiniciar()
     Conexion.reiniciar()
 end)
 
 -- Al terminar de cargar ya existe la GameInstance donde anclar las clases.
 RegisterLoadMapPostHook(function()
     if Config.REPLICAR_OBJETOS then Objetos.prepararClases() end
+    Movimiento.suavizarClase(U.buscar(Movimiento.CLASE))
     Conexion.alCargarMapa()
 end)
 
@@ -200,6 +248,13 @@ RegisterKeyBind(Key.F8, { ModifierKey.CONTROL }, function()
     U.log(Durabilidad.resumen())
     U.log(Equipo.resumen())
     U.log(Interaccion.resumen())
+    U.log(Combate.resumen())
+    U.log(Inventario.resumen())
+    U.log(Puertas.resumen())
+    U.log(Mundo.resumen())
+    U.log(Medico.resumen())
+    U.log(Agua.resumen())
+    U.log(Ganchos.resumen())
     U.log(Conexion.resumen())
 end)
 

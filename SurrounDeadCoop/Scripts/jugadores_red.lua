@@ -12,7 +12,8 @@ Red.REVISION_MS = 500
 
 -- Tipos de mensaje; del 1 al 5 son de los zombis. JUGADOR va siempre antes que sus piezas.
 local JUGADOR, PIEZA, VACIA, TINTE = 6, 7, 8, 9
-local REPETIR_MS = 5000
+local REPETIR_PRIMERAS_MS, PRIMERAS_VECES = 5000, 3 -- por si algo se pierde al principio
+local REPETIR_MS = 20000
 local REPONER_REVISIONES = 2 -- lo que se espera antes de corregir un cambio hecho por el juego
 
 -- El numero que viaja es la posicion en esta lista. El orden no se puede cambiar.
@@ -24,7 +25,7 @@ local PIEZAS = {
 local PRIMERA_FIJA = 15 -- desde HairMesh son mallas fijas; antes, mallas con huesos
 local CABEZA = 9
 
-local enviados  -- anfitrion: [invitado .. personaje] = { firma, espera }
+local enviados  -- anfitrion: [invitado .. personaje] = { firma, espera, veces }
 local vistos    -- invitado:  [nombre] = { actor, piezas = { [i] = { malla, material } }, distinto }
 local elegido   -- invitado:  la ficha del ultimo JUGADOR
 local cuenta
@@ -102,7 +103,9 @@ local function revisarAnfitrion(invitados, cuerpos)
         end)
     end
     if not mejor then return end
-    mejor.e.firma, mejor.e.espera = mejor.d.firma, REPETIR_MS
+    local e = mejor.e
+    e.veces = e.firma == mejor.d.firma and e.veces + 1 or 1
+    e.firma, e.espera = mejor.d.firma, e.veces <= PRIMERAS_VECES and REPETIR_PRIMERAS_MS or REPETIR_MS
     U.intentar("enviar personaje", function() enviar(mejor.mando, mejor.actor, mejor.d) end)
 end
 

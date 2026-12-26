@@ -39,6 +39,16 @@ Se quitan con `PANTALLAS`, `LISTA_JUGADORES` y `MARCA_COMPANERO` en `Scripts/con
 - **Aspecto de los jugadores:** el anfitrión cuenta a los demás qué cuerpo, ropa, cara y pelo lleva cada uno, y lo repite cada pocos segundos.
 - **Movimiento:** los personajes tienen prioridad en la red y el anfitrión acepta la posición que dice cada invitado. Entre desconocidos permitiría hacer trampas.
 - **Movimiento sin saltos:** cada invitado cuenta su velocidad real al anfitrión. Antes, si el anfitrión creía otra, recolocaba al personaje de golpe en cada paso. Además el juego devuelve a cada invitado sus propios cambios de velocidad con un ping de retraso; el mod descarta esos ecos.
+- **Menos retraso:** Unreal juntaba los envíos en 30 tandas por segundo, y cada personaje esperaba su turno. Ahora sale todo en cuanto está listo. A cambio, los zombis se mandan 40 veces por segundo de cerca y 20 de lejos, y los contenedores 5: el juego pedía 100 para todos.
+- **Resistencia:** el invitado conoce la suya, así que ya no echa a correr cuando está agotado para que el anfitrión lo frene.
+- **Armas de los invitados:** el daño y demás datos salen de su arma y no de la que lleva el anfitrión. También las pilas, la visión nocturna y las granadas, que lanza el anfitrión por ellos.
+- **Lo que gana y gasta un invitado:** el juego se lo daba al anfitrión, o creaba una copia falsa. Ahora se lo pide al anfitrión, que lo pone en la mochila correcta: madera, piedra, agua, muebles recogidos, ganzúas y reparaciones.
+- **Puertas con cerradura, tarjeta o teclado, hangar y búnker:** el juego solo las abría en algunas PCs. El anfitrión guarda cómo está cada una y se lo cuenta a todos, también a los que llegan tarde. A un invitado los teclados numéricos se le abren sin código, porque en su PC el número es otro.
+- **Experiencia:** los zombis que mata un invitado le dan experiencia a él.
+- **Construir:** el invitado puede colocar piezas y se le gastan.
+- **Salud:** las hemorragias de los invitados se paran solas y las medicinas les hacen efecto.
+- **Agua y mapa:** el invitado nada, ve su oxígeno y puede abrir el mapa.
+- **"Suicidarse":** se esconde en el menú de pausa del anfitrión mientras haya invitados, porque borra los personajes de todos.
 - **Durabilidad:** en la PC de un invitado el juego no encontraba la de sus objetos y los daba por rotos ("Item durability too low"). El mod la lee de su inventario. La de lo que se lleva equipado, como el cuchillo inicial, solo la conoce el anfitrión: en ese caso el mod deja usarlo.
 - **Equipo puesto:** al ponerse una mochila o un arma, el juego le quita el choque solo en la PC del anfitrión, y el invitado tropezaba con la suya. El mod se lo quita también ahí.
 - **Texto pegado:** si un objeto desaparece mientras se le mira, el juego deja su aviso ("Interact") en pantalla. El mod lo quita.
@@ -52,7 +62,11 @@ Se quitan con `PANTALLAS`, `LISTA_JUGADORES` y `MARCA_COMPANERO` en `Scripts/con
 
 ## Qué no hace
 - El invitado no conserva nada: empieza con el equipo de una partida nueva, y al salir lo pierde todo.
-- Las armas de los invitados no se desgastan al usarlas.
+- Las armas de los invitados no se desgastan al usarlas, y sus pilas no se gastan en la pantalla.
+- Los demás invitados no ven volar las granadas que lanza otro. El efecto sí es el mismo para todos.
+- Los invitados no pueden mover ni cambiar muebles ya colocados, ni dormir en una cama.
+- Los jefes, animales y bandidos no dan experiencia a los invitados.
+- Con ping alto, agacharse y atacar empiezan con un pequeño retraso.
 - **Vehículos:** quien conduce se ve de pie en la carretera y el coche no se mueve para los demás. Sin arreglar.
 - No hay lista de partidas ni invitación por Steam: se entra con el código. Solo está pensado para el valle.
 - No sincroniza los animales, los golpes cuerpo a cuerpo de los jugadores ni los contenedores ya saqueados.
@@ -68,6 +82,13 @@ Se quitan con `PANTALLAS`, `LISTA_JUGADORES` y `MARCA_COMPANERO` en `Scripts/con
 | `Scripts/interfaz.lua` | Piezas con las que se dibujan las pantallas |
 | `Scripts/codigo.lua` | Código propio y último código usado |
 | `Scripts/movimiento.lua` | Velocidad de cada invitado, suavizado y tiempo normal |
+| `Scripts/ganchos.lua` | Avisos cuando el juego ejecuta una de sus funciones, y acciones con retraso |
+| `Scripts/combate.lua` | Datos de las armas, pilas y granadas de los invitados |
+| `Scripts/inventario.lua` | Lo que ganan, gastan y reparan los invitados |
+| `Scripts/puertas.lua` | Puertas con cerradura y teclados |
+| `Scripts/mundo.lua` | Experiencia, construir y camas |
+| `Scripts/medico.lua` | Hemorragias, medicinas y huesos rotos |
+| `Scripts/agua.lua` | Nadar y oxígeno del invitado |
 | `Scripts/durabilidad.lua` | Durabilidad de los objetos de los invitados |
 | `Scripts/equipo.lua` | Que lo que se lleva puesto no choque |
 | `Scripts/interaccion.lua` | Quita el texto que se queda pegado |
@@ -104,6 +125,13 @@ En partida individual el mod no cambia los objetos uno a uno, pero sí deja acti
 - En partida individual no se dibuja nada, los objetos no cambian y se puede guardar.
 
 ## Lo que hay que confirmar con dos jugadores
+- Que con ping alto los invitados juegan con fluidez, y que la conexión aguanta con una horda cerca.
+- Que las puertas quedan igual en todas las PCs, y que una tarjeta se gasta una sola vez.
+- Que los invitados reciben la madera, la piedra y el agua, sin repetidos ni copias que desaparecen.
+- Que pueden usar ganzúas, granadas, linterna y visión nocturna.
+- Que colocan piezas, se les gastan, y suben de experiencia al matar zombis.
+- Que nadan sin saltos en la superficie y ven el oxígeno, y que la tecla M abre su mapa.
+- En el Ctrl+F8, la línea "avisos del juego" dice cuáles se han puesto. En partida individual deben ser 0.
 - Que la ropa y la cara se ven bien en las otras PCs, también al cambiarse.
 - Que los demás se mueven con fluidez en la pantalla del anfitrión. En su Ctrl+F8, "velocidades recibidas" debe tener una por invitado.
 - Que los invitados pueden usar armas y herramientas, también el cuchillo inicial. En su Ctrl+F8 deben subir "leidas del inventario" o "supuestas" (lo equipado).

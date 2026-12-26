@@ -14,8 +14,7 @@ Heridos.REVISION_MS = 500
 local HERIDO = 10 -- mensaje: segundos que le quedan + 1000 * porcentaje; 0 = ya no lo esta
 local DESPEDIDAS = 4 -- veces que se repite el 0, por si alguno se pierde
 local SIN_NOTICIAS_MS = 4000
-local ANDANDO, SIN_MOVERSE = 1, 0
-local PERSONAJE = "/Game/Blueprints/BP_PlayerCharacter.BP_PlayerCharacter_C"
+local ANDANDO, SIN_MOVERSE, NADANDO = 1, 0, 4
 local SENTADO = "/Game/Character/Anims/Interaction/Chr_SittingFloor_Montage"
 local OBJETIVO = "ZombieCanAttack" -- etiqueta del juego: a quien atacan los zombis
 
@@ -41,10 +40,7 @@ local function estaCaido(cuerpo)
     return c ~= nil and not c.adios
 end
 
-local function distancia(a, b)
-    local p, q = a:K2_GetActorLocation(), b:K2_GetActorLocation()
-    return math.sqrt((p.X - q.X) ^ 2 + (p.Y - q.Y) ^ 2 + (p.Z - q.Z) ^ 2)
-end
+local function distancia(a, b) return U.distancia(a:K2_GetActorLocation(), b:K2_GetActorLocation()) end
 
 local function hayAlguienEnPie(menos)
     local suyo = menos:GetFullName()
@@ -85,12 +81,20 @@ local function levantarDelSuelo(cuerpo)
     if postura then cuerpo:Svr_StopMontage(postura, true) end
 end
 
+-- Al caer y al levantarse: si no, seguiria perdiendo vida por la herida vieja.
+local function dejarDeSangrar(cuerpo)
+    local m = cuerpo.MedicalComponent
+    if m["Bleed?"] == true then m:Time_Bleed() end
+    if m["HeavyBleed?"] == true then m:Time_HeavyBleed() end
+end
+
 local function caer(cuerpo)
     local c = { cuerpo = cuerpo, ms = Config.SEGUNDOS_HERIDO * 1000, ayudaMs = 0 }
     caidos[cuerpo:GetFullName()] = c
     cuenta.caidas = cuenta.caidas + 1
     cuerpo.MedicalComponent["CanTakeDamage?"] = false
     U.intentar("esconder de los zombis", function() c.etiqueta = quitarEtiqueta(cuerpo) end)
+    U.intentar("dejar de sangrar", function() dejarDeSangrar(cuerpo) end)
     U.aviso("Un jugador ha caído herido. Agáchate a su lado para reanimarlo.")
 end
 
@@ -111,7 +115,7 @@ function Heridos.enganchar()
     if enganchado then return end
     enganchado = true
     U.intentar("enganchar golpes", function()
-        RegisterHook(PERSONAJE .. ":CalculatePlayerDamage", function(contexto, bruto, _, final)
+        RegisterHook(U.PERSONAJE .. ":CalculatePlayerDamage", function(contexto, bruto, _, final)
             U.intentar("caer herido", function()
                 local ok, valor = pcall(function() return final:get() end)
                 alRecibirGolpe(contexto:get(), bruto:get(), ok and valor or nil)
@@ -134,6 +138,7 @@ local function reanimar(c)
     local medico = c.cuerpo.MedicalComponent
     medico.Health = medico.MaxHealth * Config.VIDA_AL_REANIMAR
     devolver(c)
+    U.intentar("dejar de sangrar", function() dejarDeSangrar(c.cuerpo) end)
     c.cuerpo:SendHealthToClient(medico.Health)
     cuenta.reanimados = cuenta.reanimados + 1
     U.aviso("Jugador reanimado.")
@@ -209,6 +214,13 @@ function Heridos.engancharMensajes()
     Correo.recibir({ [HERIDO] = function(valor, cuerpo) if cuerpo then anotar(cuerpo, valor) end end })
 end
 
+-- Nadando no se le puede parar cambiando el modo: el agua se lo volveria a poner.
+local function dejarDeNadar(v, m)
+    if m.MaxSwimSpeed > 0 then v.nado = m.MaxSwimSpeed end
+    m.MaxSwimSpeed = 0
+    m:StopMovementImmediately()
+end
+
 -- Cada PC mueve a su propio personaje: es ella la que tiene que dejarlo quieto.
 local function sujetar(v, propio)
     if not propio or v.cuerpo:GetFullName() ~= propio:GetFullName() then return end
@@ -216,9 +228,11 @@ local function sujetar(v, propio)
     if v.segundos > 0 then
         v.quieto = true
         if m.MovementMode == ANDANDO then m:DisableMovement() end -- si esta cayendo, que caiga
+        if m.MovementMode == NADANDO then dejarDeNadar(v, m) end
     elseif v.quieto then
         v.quieto = false
         if m.MovementMode == SIN_MOVERSE then m:SetMovementMode(ANDANDO, 0) end
+        if v.nado then m.MaxSwimSpeed, v.nado = v.nado, nil end
     end
 end
 

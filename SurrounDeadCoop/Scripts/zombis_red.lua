@@ -30,6 +30,9 @@ local PRIMERAS_VECES = 3        -- las primeras repeticiones van seguidas
 local REPETIR_PRIMERAS_MS = 2000
 local CAIDA_MS = 1500           -- lo que tarda un muerto en quedarse quieto
 local CADAVER_LEJOS = 150       -- centimetros; menos diferencia no se nota ni estorba
+-- Veces por segundo que se manda cada zombi. El juego pide 100, como a un jugador: una horda se
+-- comia la conexion entera.
+local CERCA, FRECUENCIA_CERCA, FRECUENCIA_LEJOS = 4000, 40, 20
 local MAXIMO_POR_REVISION = 12  -- demasiados mensajes juntos cortarian la conexion
 
 -- El numero que viaja es la posicion en esta lista (0 = normal).
@@ -154,15 +157,17 @@ local function enviarAspecto(z, mandos)
     cuenta.aspectos = cuenta.aspectos + 1
 end
 
--- Que invitados tienen a este zombi cerca.
+-- Que invitados tienen a este zombi cerca, y a cuanto esta el que mas (al cuadrado).
 local function cercanos(zombi, invitados)
     -- La malla y no el actor: al morir el juego destruye la capsula y el actor queda en 0,0,0.
-    local p, lista = zombi.Mesh:K2_GetComponentLocation(), {}
+    local p, lista, menor = zombi.Mesh:K2_GetComponentLocation(), {}, math.huge
     for _, g in ipairs(invitados) do
         local x, y = p.X - g.sitio.X, p.Y - g.sitio.Y
-        if x * x + y * y <= Config.DISTANCIA_ZOMBIS ^ 2 then lista[#lista + 1] = g.mando end
+        local d = x * x + y * y
+        if d <= Config.DISTANCIA_ZOMBIS ^ 2 then lista[#lista + 1] = g.mando end
+        menor = math.min(menor, d)
     end
-    return #lista > 0 and lista or nil
+    return #lista > 0 and lista or nil, menor
 end
 
 -- Al morir, el actor queda en 0,0,0: Unreal lo cree lejisimos y a los 5 segundos lo borra de
@@ -183,7 +188,16 @@ local function revisarPropio(nombre, z, invitados, puedeEnviar)
     z.edad = z.edad + Red.REVISION_ASPECTO_MS
     z.espera = z.espera - Red.REVISION_ASPECTO_MS
     local antes = z.cerca
-    z.cerca = #invitados > 0 and cercanos(z.actor, invitados) or nil
+    z.cerca = nil
+    if #invitados > 0 then
+        local distancia
+        z.cerca, distancia = cercanos(z.actor, invitados)
+        local frecuencia = distancia < CERCA ^ 2 and FRECUENCIA_CERCA or FRECUENCIA_LEJOS
+        if frecuencia ~= z.frecuencia then
+            z.frecuencia = frecuencia
+            U.intentar("frecuencia del zombi", function() z.actor:SetNetUpdateFrequency(frecuencia) end)
+        end
+    end
     cuidarCadaver(z)
     if not z.cerca then return false end
     if not antes then z.envios, z.espera = 0, 0 end -- al volver a verlo, desde el principio
