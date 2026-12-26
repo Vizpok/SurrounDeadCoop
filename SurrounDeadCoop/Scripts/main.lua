@@ -16,9 +16,11 @@ local Inventario = require("inventario")
 local Puertas = require("puertas")
 local Mundo = require("mundo")
 local Medico = require("medico")
+local Estado = require("estado")
 local Agua = require("agua")
 local Equipo = require("equipo")
 local Interaccion = require("interaccion")
+local Vehiculos = require("vehiculos")
 local Conexion = require("conexion")
 local Pantallas = require("pantallas")
 
@@ -36,7 +38,7 @@ end
 -- Clasifica cada clase una sola vez: "objeto", "zombi", "jefe", "contenedor", "puerta", una
 -- de Puertas.ELECTRICAS, una de Conexion.CLASES o false.
 local SUELTAS = { zombi = Zombis.CLASE, jefe = ZombisRed.JEFE, contenedor = Objetos.CONTENEDOR,
-    puerta = Puertas.CLASE }
+    puerta = Puertas.CLASE, vehiculo = Vehiculos.CLASE }
 for tipo, p in pairs(Puertas.ELECTRICAS) do SUELTAS[tipo] = p.clase end
 local tipos = {}
 local function clasificar(clase, ruta)
@@ -147,8 +149,9 @@ if Config.CONEXION then
     Combate.enganchar()
     Inventario.enganchar()
     Puertas.enganchar(Conexion.invitados)
-    Mundo.enganchar()
+    Mundo.enganchar(Conexion.devolverRaton)
     Medico.enganchar()
+    Estado.enganchar()
     despuesDeNacer.puerta = Puertas.alNacer
     for tipo in pairs(Puertas.ELECTRICAS) do despuesDeNacer[tipo] = Puertas.alNacerElectrica(tipo) end
     LoopInGameThreadWithDelay(Ganchos.ESPERAS_MS, Ganchos.pasarTiempo)
@@ -170,6 +173,11 @@ if Config.CONEXION then
     LoopInGameThreadWithDelay(Agua.REVISION_MS, function()
         U.intentar("revisar el agua", function() Conexion.conCuerpoPropio(Agua.revisar) end)
     end)
+    LoopInGameThreadWithDelay(Estado.REVISION_MS, function()
+        U.intentar("revisar el estado", function()
+            Estado.revisar(Conexion.estado().modo, Conexion.invitados(), Conexion.conCuerpoPropio)
+        end)
+    end)
     LoopInGameThreadWithDelay(Movimiento.REVISION_MS, Conexion.revisarMovimiento)
     LoopInGameThreadWithDelay(Conexion.REVISION_MS, Conexion.revisar)
     LoopInGameThreadWithDelay(Equipo.REVISION_MS, function()
@@ -177,6 +185,17 @@ if Config.CONEXION then
             if Conexion.estado().modo == "invitado" then Equipo.revisar(Conexion.cuerpos()) end
         end)
     end)
+
+    if Config.VEHICULOS then
+        Vehiculos.cuerpos = Conexion.cuerpos
+        Conexion.enCoche = Vehiculos.enCoche
+        Mundo.otrosAvisos = Vehiculos.alMensaje
+        Vehiculos.enganchar()
+        despuesDeNacer.vehiculo = Vehiculos.alNacer
+        LoopInGameThreadWithDelay(Vehiculos.REVISION_MS, function()
+            U.intentar("revisar coches", function() Vehiculos.revisar(Conexion.propio()) end)
+        end)
+    end
 
     LoopInGameThreadWithDelay(Interaccion.REVISION_MS, function()
         U.intentar("revisar textos", function() Conexion.conCuerpoPropio(Interaccion.revisar) end)
@@ -220,12 +239,14 @@ RegisterLoadMapPreHook(function()
     Movimiento.reiniciar()
     Equipo.reiniciar()
     Interaccion.reiniciar()
+    Vehiculos.reiniciar()
     Ganchos.reiniciar()
     Combate.reiniciar()
     Inventario.reiniciar()
     Puertas.reiniciar()
     Mundo.reiniciar()
     Medico.reiniciar()
+    Estado.reiniciar()
     Agua.reiniciar()
     Conexion.reiniciar()
 end)
@@ -248,11 +269,13 @@ RegisterKeyBind(Key.F8, { ModifierKey.CONTROL }, function()
     U.log(Durabilidad.resumen())
     U.log(Equipo.resumen())
     U.log(Interaccion.resumen())
+    U.log(Vehiculos.resumen())
     U.log(Combate.resumen())
     U.log(Inventario.resumen())
     U.log(Puertas.resumen())
     U.log(Mundo.resumen())
     U.log(Medico.resumen())
+    U.log(Estado.resumen())
     U.log(Agua.resumen())
     U.log(Ganchos.resumen())
     U.log(Conexion.resumen())

@@ -10,7 +10,9 @@ local Ganchos = {}
 Ganchos.REVISION_MS = 1000
 Ganchos.ESPERAS_MS = 50
 
-local INTENTOS = 5
+-- Una clase puede verse antes de que terminen de cargar sus funciones: entonces UE4SS falla y
+-- hay que volver mas tarde. Los primeros intentos van seguidos y despues se espacian.
+local SEGUIDOS, CADA = 5, 10
 local rutas = {}   -- [ruta de la funcion] = { clase, acciones, modos, puesto, fallos }
 local esperas = {} -- { ms, nombre, accion }
 
@@ -38,7 +40,13 @@ end
 
 function Ganchos.revisar(modo)
     for ruta, r in pairs(rutas) do
-        if r.modos[modo] and not r.puesto and r.fallos < INTENTOS and U.buscar(r.clase) then
+        local toca = r.modos[modo] and not r.puesto
+        if toca and r.fallos >= SEGUIDOS then
+            r.espera = (r.espera or CADA) - 1
+            toca = r.espera <= 0
+            if toca then r.espera = CADA end
+        end
+        if toca and U.buscar(r.clase) then
             r.puesto = U.intentar("enganchar " .. ruta, function()
                 RegisterHook(ruta, function(contexto, ...)
                     local parametros = table.pack(...)

@@ -17,6 +17,7 @@ Movimiento.CLASE = U.PERSONAJE
 
 local VELOCIDAD_MAXIMA = 1500 -- el juego llega a 750; lo que pase de aqui no es creible
 local VELOCIDAD_CORRER = 500  -- andar es 400 como mucho; correr, 650 o mas
+local ANDANDO = 1 -- modo de movimiento de Unreal: con los pies en el suelo
 
 -- Unreal trae 0,04 (anfitrion) y 0,1 (invitado). Con 100 ms de ping los avisos llegan a
 -- rachas: mas tiempo = mas suave, y el companero se ve un poco mas atras de donde esta.
@@ -31,11 +32,12 @@ local TREPAR_MAXIMO_MS = 3500 -- si dura mas, se perdio el aviso de que ya habia
 local dicho   -- invitado: lo ultimo que conto
 local mia     -- invitado: { nombre, actual, recientes = { [velocidad] = true }, espera }
 local pedidas -- anfitrion: [nombre del mando] = { mando, andar, agachado }
+local ritmos  -- anfitrion: [nombre del mando] = { cuerpo, base, puesta, puntos, espera, veces }
 local ecos
 local encogidoMs -- invitado: cuanto lleva trepando; nil si no
 local enganchado = false
 
-function Movimiento.reiniciar() dicho, mia, encogidoMs, pedidas, ecos = nil, nil, nil, {}, 0 end
+function Movimiento.reiniciar() dicho, mia, encogidoMs, pedidas, ritmos, ecos = nil, nil, nil, {}, {}, 0 end
 Movimiento.reiniciar()
 
 -- Invitado --------------------------------------------------------------------
@@ -135,10 +137,13 @@ end
 
 local function creible(v) return v ~= nil and v > 0 and v <= VELOCIDAD_MAXIMA end
 
+local function distintas(a, b) return math.abs(a - b) > 0.5 end
+
 -- Solo el valor: la funcion del juego se lo reenviaria al invitado y le pisaria el suyo.
 local function aplicar(p, cuerpo)
-    local m = cuerpo.CharacterMovement
-    if math.abs(m.MaxWalkSpeed - p.andar) > 0.5 then m.MaxWalkSpeed = p.andar end
+    local m, r = cuerpo.CharacterMovement, ritmos[p.mando:GetFullName()]
+    local andar = r and r.cuerpo == cuerpo:GetFullName() and not distintas(r.base, p.andar) and r.puesta or p.andar
+    if distintas(m.MaxWalkSpeed, andar) then m.MaxWalkSpeed = andar end
     if math.abs(m.MaxWalkSpeedCrouched - p.agachado) > 0.5 then m.MaxWalkSpeedCrouched = p.agachado end
 end
 
@@ -158,6 +163,81 @@ function Movimiento.engancharMensajes()
     end)
 end
 
+-- Aunque las dos PCs digan la misma velocidad, el invitado puede avanzar a otra: roza algo que
+-- aqui no estorba, o su PC va justa. El anfitrion calcula de mas, lo devuelve atras en cada aviso
+-- y se ve a tirones. Por eso se mide lo que avanza de verdad y se calcula con eso.
+local MEDIR_S, PUNTOS_MINIMOS, ASENTAR_S, PARADO_S = 0.5, 5, 0.2, 0.4
+local MARGEN = 0.12       -- diferencias menores no se notan
+local AL_TOPE = 0.9
+local PASO_MINIMO = 100   -- cm/s: la velocidad corregida nunca baja de aqui
+local CASI_PARADO = 50    -- cm/s: por debajo de PASO_MINIMO, o a ese paso no volveria a medir
+local GIRO_MAXIMO = 0.8   -- coseno: al girar en seco la cuenta no vale
+
+local function ritmoReal(r, m, sitio, ahora)
+    local v = m.Velocity
+    local rapidez = math.sqrt(v.X * v.X + v.Y * v.Y)
+    if rapidez < CASI_PARADO then -- lo que lo frenaba ya no cuenta: el siguiente paso, normal
+        r.puntos, r.puesta = {}, r.base
+        return nil
+    end
+    if ahora < r.espera then return nil end
+    local ultimo = r.puntos[#r.puntos]
+    local punto = { t = ahora, x = sitio.X, y = sitio.Y, v = rapidez, dx = v.X / rapidez, dy = v.Y / rapidez, paso = 0 }
+    if ultimo then
+        punto.paso = math.sqrt((punto.x - ultimo.x) ^ 2 + (punto.y - ultimo.y) ^ 2)
+        if punto.paso < 0.5 then -- aun no ha llegado otro aviso suyo
+            if ahora - ultimo.t > PARADO_S then r.puntos = {} end
+            return nil
+        end
+        local salto = punto.paso > 2 * VELOCIDAD_MAXIMA * (ahora - ultimo.t) + 100
+        if salto or punto.dx * ultimo.dx + punto.dy * ultimo.dy < GIRO_MAXIMO then r.puntos = {} end
+    end
+    r.puntos[#r.puntos + 1] = punto
+    local tiempo = ahora - r.puntos[1].t
+    if #r.puntos < PUNTOS_MINIMOS or tiempo < MEDIR_S then return nil end
+    local camino, suma = 0, 0
+    for i = 2, #r.puntos do camino, suma = camino + r.puntos[i].paso, suma + r.puntos[i].v end
+    local real, calculada = camino / tiempo, suma / (#r.puntos - 1)
+    table.remove(r.puntos, 1)
+    return real, calculada
+end
+
+local function ajustar(mando, cuerpo, ahora)
+    local nombre, m = mando:GetFullName(), cuerpo.CharacterMovement
+    local p, r = pedidas[nombre], ritmos[nombre]
+    -- Sin noticias del invitado vale lo que ponga el juego, salvo que lo pusiera esto mismo.
+    local base = p and p.andar or m.MaxWalkSpeed
+    if not p and r and not distintas(base, r.puesta) then base = r.base end
+    if not r or r.cuerpo ~= cuerpo:GetFullName() or distintas(r.base, base) then
+        r = { cuerpo = cuerpo:GetFullName(), base = base, puesta = base, puntos = {}, espera = ahora + ASENTAR_S, veces = r and r.veces or 0 }
+        ritmos[nombre] = r
+    end
+    -- Tras saltar una valla manda el anfitrion un momento: ahi las dos PCs tienen que calcular igual.
+    local seguro = m.bServerAcceptClientAuthoritativePosition == true
+    if m.MovementMode ~= ANDANDO or cuerpo.bIsCrouched == true or not seguro then
+        r.puntos, r.puesta = {}, r.base
+    else
+        local real, calculada = ritmoReal(r, m, cuerpo:K2_GetActorLocation(), ahora)
+        -- Subirla solo si aqui ya va al tope: si aun acelera o choca con algo, no es por la velocidad.
+        if real and real > calculada and calculada < AL_TOPE * r.puesta then real = nil end
+        if real and math.abs(real / calculada - 1) >= MARGEN then
+            local nueva = math.min(r.puesta * real / calculada, real * 1.25, VELOCIDAD_MAXIMA)
+            nueva = math.max(nueva, PASO_MINIMO)
+            r.puesta = math.abs(nueva / base - 1) < MARGEN and base or nueva
+            r.puntos, r.espera, r.veces = {}, ahora + ASENTAR_S, r.veces + 1
+        end
+    end
+    if distintas(m.MaxWalkSpeed, r.puesta) then m.MaxWalkSpeed = r.puesta end
+end
+
+local function ajustarTodos(esJugador, mandos)
+    local ahora = U.reloj()
+    for _, mando in ipairs(mandos) do
+        local cuerpo = mando:K2_GetPawn()
+        if esJugador(cuerpo) then ajustar(mando, cuerpo, ahora) end
+    end
+end
+
 local function aplicarTodas(esJugador)
     for nombre, p in pairs(pedidas) do
         if not U.existe(p.mando) then
@@ -171,9 +251,10 @@ end
 
 -- Las dos ---------------------------------------------------------------------
 
-function Movimiento.revisar(modo, mando, cuerpo, esJugador)
+function Movimiento.revisar(modo, mando, cuerpo, esJugador, invitados)
     if modo == "anfitrion" then
         aplicarTodas(esJugador)
+        ajustarTodos(esJugador, invitados or {})
     elseif modo == "invitado" and mando and esJugador(cuerpo) then
         if mia then mia.espera = mia.espera - Movimiento.REVISION_MS end
         contar(mando, cuerpo)
@@ -250,11 +331,18 @@ function Movimiento.tiempoNormal(actor)
     end)
 end
 
+-- Lo que dice el invitado y lo que avanza de verdad, para el registro.
+function Movimiento.ritmos()
+    local lista = {}
+    for _, r in pairs(ritmos) do lista[#lista + 1] = string.format("%.0f->%.0f (%d cambios)", r.base, r.puesta, r.veces) end
+    return #lista > 0 and "; ritmo real " .. table.concat(lista, ", ") or ""
+end
+
 function Movimiento.resumen()
     local lista = {}
     for _, p in pairs(pedidas) do lista[#lista + 1] = string.format("%.0f/%.0f", p.andar, p.agachado) end
     return "movimiento: velocidades recibidas " .. (#lista > 0 and table.concat(lista, ", ") or "ninguna")
-        .. "; " .. ecos .. " ecos descartados (invitado)"
+        .. Movimiento.ritmos() .. "; " .. ecos .. " ecos descartados (invitado)"
 end
 
 return Movimiento

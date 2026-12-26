@@ -231,7 +231,8 @@ local function sujetar(v, propio)
         if m.MovementMode == NADANDO then dejarDeNadar(v, m) end
     elseif v.quieto then
         v.quieto = false
-        if m.MovementMode == SIN_MOVERSE then m:SetMovementMode(ANDANDO, 0) end
+        -- Sentado en un coche tampoco se mueve, pero eso es cosa del coche.
+        if m.MovementMode == SIN_MOVERSE and v.cuerpo["InVehicle?"] ~= true then m:SetMovementMode(ANDANDO, 0) end
         if v.nado then m.MaxSwimSpeed, v.nado = v.nado, nil end
     end
 end

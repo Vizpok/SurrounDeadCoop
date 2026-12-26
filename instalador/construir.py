@@ -23,9 +23,10 @@ with tempfile.TemporaryDirectory() as tmp:
     csc = pathlib.Path(os.environ["WINDIR"], r"Microsoft.NET\Framework64\v4.0.30319\csc.exe")
     r = subprocess.run([str(csc), "/nologo", "/target:winexe", "/platform:anycpu", "/optimize+", "/codepage:65001",
         "/warnaserror+", f"/out:{salida}", f"/win32manifest:{aqui / 'app.manifest'}",
+        f"/win32icon:{aqui / 'icono.ico'}",
         f"/resource:{ue4ss},ue4ss.zip", f"/resource:{mod},mod.zip",
         "/r:System.Windows.Forms.dll", "/r:System.Drawing.dll", "/r:System.IO.Compression.dll",
-        str(aqui / "Instalador.cs")], capture_output=True, text=True, errors="replace")
+        str(aqui / "Instalador.cs"), str(aqui / "Aspecto.cs")], capture_output=True, text=True, errors="replace")
     print(r.stdout, r.stderr)
     if r.returncode: sys.exit(1)
 print(salida.name, salida.stat().st_size, hashlib.sha256(salida.read_bytes()).hexdigest())

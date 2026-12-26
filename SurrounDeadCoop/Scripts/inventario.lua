@@ -251,6 +251,7 @@ local function alPasarTarjeta(puerta)
         habia = contarEnVentana(cuerpo.BP_JigMultiplayer, puerta.Keycard, 1) > 0 }
 end
 
+local ultimo -- invitado: lo ultimo que ha gastado de verdad
 local function gastoDelInvitado(componente, objeto, cuantos, resultado)
     local cuerpo = componente:GetOwner()
     if resultado:get() == true or not U.esMio(cuerpo) or not U.valido(cuerpo.Controller) then return end
@@ -264,11 +265,20 @@ local function gastoDelInvitado(componente, objeto, cuantos, resultado)
     end
     if contarEnVentana(componente, da, n) == 0 then return end
     resultado:set(true)
+    ultimo = { da = U.ruta(da), hora = U.reloj() }
     Correo.pedir(cuerpo.Controller, "consumir", U.ruta(da) .. " " .. n)
 end
 
 -- El juego busca la tarjeta universal en la ventana de la mochila, y la de un invitado no existe
 -- en la PC del anfitrion: aqui se mira en la lista de verdad. Abre sin gastarse.
+-- corta: nombre del objeto sin su carpeta. Cada gasto se cuenta una sola vez.
+function Inventario.acabaDeGastar(corta)
+    local u = ultimo
+    if not u or u.da:match("[%w_]+$") ~= corta then return false end
+    ultimo = nil
+    return U.reloj() - u.hora <= 1
+end
+
 local function llevaUniversal(componente)
     local da, r = U.buscar(UNIVERSAL), {}
     if not da then return false end
@@ -312,6 +322,27 @@ local function alPedirGasto(mando, texto)
     U.intentar("gastar objeto de un invitado", function() mochila:ServerFindThenConsumeByItemID(da, n, {}) end)
     cobrando = false
     cuenta.gastos = cuenta.gastos + 1
+end
+
+-- Anfitrion: true si ha pagado todo. El juego solo cobra de un monton cada vez.
+local MONTON = 5000
+function Inventario.cobrar(mando, ruta, cuanto)
+    local mochila, r = mochilaDe(mando), {}
+    local da = mochila and objetoDe(ruta)
+    if not da then return false end
+    mochila:GetTotalCountOfItem(da, r)
+    if (r.TotalCount or 0) < cuanto then return false end
+    local falta, n = cuanto, math.min(cuanto, MONTON)
+    cobrando = true
+    U.intentar("cobrar a un invitado", function()
+        while falta > 0 and n > 0 do
+            local pago = {}
+            mochila:ServerFindThenConsumeByItemID(da, n, pago)
+            if pago.Result == true then falta = falta - n; n = math.min(falta, n) else n = math.floor(n / 2) end
+        end
+    end)
+    cobrando = false
+    return falta == 0
 end
 
 -- Reparar --------------------------------------------------------------------------------

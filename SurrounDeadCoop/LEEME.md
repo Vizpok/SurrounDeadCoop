@@ -35,17 +35,24 @@ Se quitan con `PANTALLAS`, `LISTA_JUGADORES` y `MARCA_COMPANERO` en `Scripts/con
 - **Controlador de red:** el juego lo configura con un nombre que Unreal 5.6 no encuentra, y por eso no podía abrir partidas. El mod lo corrige en memoria.
 - **Partidas guardadas:** el invitado usa una ranura aparte (`CoopInvitado`) y no carga la suya. En el anfitrión, el personaje del invitado se marca para no guardarse.
 - **Muertes:** el juego da por hecho que quien muere es siempre el primer jugador. El mod devuelve al anfitrión su control, sus habilidades y sus estadísticas, y crea el personaje nuevo directamente para quien lo pidió.
-- **Caer herido:** con alguien en pie, un golpe mortal no mata: el jugador se sienta en el suelo, no recibe daño y los zombis lo dejan. Si un compañero se **agacha a su lado 5 segundos**, se levanta con el 15 % de la vida. Si nadie llega en 60 segundos, muere. Conduciendo, o si cae el último en pie, se muere como siempre. Se ajusta en `config.lua`; manda lo que ponga el anfitrión.
+- **Caer herido:** con alguien en pie, un golpe mortal no mata: el jugador se sienta en el suelo, no recibe daño y los zombis lo dejan. Si un compañero se **agacha a su lado 5 segundos**, se levanta con el 15 % de la vida. Si nadie llega en 60 segundos, muere. Dentro de un coche, o si cae el último en pie, se muere como siempre. Se ajusta en `config.lua`; manda lo que ponga el anfitrión.
 - **Aspecto de los jugadores:** el anfitrión cuenta a los demás qué cuerpo, ropa, cara y pelo lleva cada uno, y lo repite cada pocos segundos.
 - **Movimiento:** los personajes tienen prioridad en la red y el anfitrión acepta la posición que dice cada invitado. Entre desconocidos permitiría hacer trampas.
 - **Movimiento sin saltos:** cada invitado cuenta su velocidad real al anfitrión. Antes, si el anfitrión creía otra, recolocaba al personaje de golpe en cada paso. Además el juego devuelve a cada invitado sus propios cambios de velocidad con un ping de retraso; el mod descarta esos ecos.
-- **Menos retraso:** Unreal juntaba los envíos en 30 tandas por segundo, y cada personaje esperaba su turno. Ahora sale todo en cuanto está listo. A cambio, los zombis se mandan 40 veces por segundo de cerca y 20 de lejos, y los contenedores 5: el juego pedía 100 para todos.
+- **Ritmo real:** aunque las dos PCs digan la misma velocidad, un invitado puede avanzar a otra, y entonces se le veía ir a tirones: adelante y atrás en cada aviso. El anfitrión mide cuánto avanza de verdad y calcula con eso.
+- **Estado de cada invitado:** su PC cuenta cada 10 segundos sus imágenes por segundo, si va frenado y su versión del mod. Se apunta en `UE4SS.log` cada minuto, y sale un aviso si las versiones no coinciden.
+- **Menos retraso:** Unreal juntaba los envíos en tandas, unas 30 por segundo, y cada personaje esperaba su turno. Ahora sale todo en cuanto está listo. A cambio, los zombis se mandan 40 veces por segundo de cerca y 20 de lejos, y los contenedores 5: el juego pedía 100 para todos.
 - **Resistencia:** el invitado conoce la suya, así que ya no echa a correr cuando está agotado para que el anfitrión lo frene.
 - **Armas de los invitados:** el daño y demás datos salen de su arma y no de la que lleva el anfitrión. También las pilas, la visión nocturna y las granadas, que lanza el anfitrión por ellos.
 - **Lo que gana y gasta un invitado:** el juego se lo daba al anfitrión, o creaba una copia falsa. Ahora se lo pide al anfitrión, que lo pone en la mochila correcta: madera, piedra, agua, muebles recogidos, ganzúas y reparaciones.
 - **Puertas con cerradura, tarjeta o teclado, hangar y búnker:** el juego solo las abría en algunas PCs. El anfitrión guarda cómo está cada una y se lo cuenta a todos, también a los que llegan tarde. A un invitado los teclados numéricos se le abren sin código, porque en su PC el número es otro.
 - **Experiencia:** los zombis que mata un invitado le dan experiencia a él.
 - **Construir:** el invitado puede colocar piezas y se le gastan.
+- **Mover muebles:** el juego abría el modo de mover siempre al anfitrión, lo pidiera quien lo pidiera. Ahora le sale solo a quien lo pide, y los demás ven el mueble en su sitio nuevo.
+- **Vehículos:** el juego sentaba a todos en el sitio del conductor. Los cuerpos chocaban, el coche salía volando y las dos PCs creían conducir. Ahora quien sube primero conduce, el segundo va de copiloto y otros dos detrás. Un pasajero no puede mover el coche. Para conducir él, tiene que bajar y volver a subir cuando el volante esté libre.
+- **Coches que conducen los invitados:** su PC cuenta por dónde va y el anfitrión lleva el coche por el mismo camino, así que lo ven moverse todos.
+- **Coches fantasma:** la PC de cada invitado creaba coches al azar que nadie más veía. Al subirse a uno, los demás lo veían sentado en el aire. El mod los quita. 
+- **Gasolina, reparación y compra de coches:** valen las del anfitrión. Si un invitado conduce, echa un bidón o repara, cuenta para todos. Si compra un coche al vendedor, se le cobra y aparece para todos (el juego le enseña un instante "Not enough money"; después sale el aviso bueno).
 - **Salud:** las hemorragias de los invitados se paran solas y las medicinas les hacen efecto.
 - **Agua y mapa:** el invitado nada, ve su oxígeno y puede abrir el mapa.
 - **"Suicidarse":** se esconde en el menú de pausa del anfitrión mientras haya invitados, porque borra los personajes de todos.
@@ -64,10 +71,10 @@ Se quitan con `PANTALLAS`, `LISTA_JUGADORES` y `MARCA_COMPANERO` en `Scripts/con
 - El invitado no conserva nada: empieza con el equipo de una partida nueva, y al salir lo pierde todo.
 - Las armas de los invitados no se desgastan al usarlas, y sus pilas no se gastan en la pantalla.
 - Los demás invitados no ven volar las granadas que lanza otro. El efecto sí es el mismo para todos.
-- Los invitados no pueden mover ni cambiar muebles ya colocados, ni dormir en una cama.
+- Los invitados no pueden cambiar el nombre de un contenedor, recogerlo con cosas dentro ni dormir en una cama.
 - Los jefes, animales y bandidos no dan experiencia a los invitados.
 - Con ping alto, agacharse y atacar empiezan con un pequeño retraso.
-- **Vehículos:** quien conduce se ve de pie en la carretera y el coche no se mueve para los demás. Sin arreglar.
+- **Vehículos:** la bocina, las luces y el ruido del motor van por separado en cada PC. Solo el anfitrión puede remolcar otro coche. Solo hay una postura sentada: es la única animación que trae el juego.
 - No hay lista de partidas ni invitación por Steam: se entra con el código. Solo está pensado para el valle.
 - No sincroniza los animales, los golpes cuerpo a cuerpo de los jugadores ni los contenedores ya saqueados.
 - En los zombis quedan diferencias: el blindaje de algunos perros, el nombre que sale al mirarlos ("Shambler" de más), el fuego y la explosión del granadero.
@@ -76,7 +83,7 @@ Se quitan con `PANTALLAS`, `LISTA_JUGADORES` y `MARCA_COMPANERO` en `Scripts/con
 ## Archivos
 | Archivo | Para qué |
 |---|---|
-| `Scripts/config.lua` | Ajustes. Pantallas, `DondeAparece` (sitio del invitado) y `FrecuenciaDeRed` (tráfico por objeto) |
+| `Scripts/config.lua` | Ajustes. Pantallas, `VEHICULOS` (asientos y coches de todos), `DondeAparece` (sitio del invitado) y `FrecuenciaDeRed` (tráfico por objeto) |
 | `Scripts/conexion.lua` | Crear partida, unirse y personaje del invitado |
 | `Scripts/pantallas.lua` | Botón del menú, sala de espera, pantalla de muerte, panel, avisos, lista y marca |
 | `Scripts/interfaz.lua` | Piezas con las que se dibujan las pantallas |
@@ -86,7 +93,9 @@ Se quitan con `PANTALLAS`, `LISTA_JUGADORES` y `MARCA_COMPANERO` en `Scripts/con
 | `Scripts/combate.lua` | Datos de las armas, pilas y granadas de los invitados |
 | `Scripts/inventario.lua` | Lo que ganan, gastan y reparan los invitados |
 | `Scripts/puertas.lua` | Puertas con cerradura y teclados |
-| `Scripts/mundo.lua` | Experiencia, construir y camas |
+| `Scripts/mundo.lua` | Experiencia, construir, mover muebles y camas |
+| `Scripts/vehiculos.lua` | Asientos de los coches y coches que conducen los invitados |
+| `Scripts/estado.lua` | Imágenes por segundo y versión de cada invitado |
 | `Scripts/medico.lua` | Hemorragias, medicinas y huesos rotos |
 | `Scripts/agua.lua` | Nadar y oxígeno del invitado |
 | `Scripts/durabilidad.lua` | Durabilidad de los objetos de los invitados |

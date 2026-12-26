@@ -19,7 +19,7 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("Instalador de SurrounDeadCoop")]
 [assembly: AssemblyProduct("SurrounDeadCoop")]
 [assembly: AssemblyDescription("Mod cooperativo no oficial para SurrounDead")]
-[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
 
 class Aviso : Exception { public Aviso(string t) : base(t) { } }
 
@@ -354,32 +354,38 @@ class Instalacion
 
 class Ventana : Form
 {
-    readonly Label donde, estado;
-    readonly Button instalar, quitar, elegir;
+    readonly Label rotuloDonde, donde, estado;
+    readonly Senal senal;
+    readonly Placa instalar, quitar, elegir;
     string carpeta;
 
     public Ventana(string inicial)
     {
         Text = "SurrounDeadCoop";
-        Font = new Font("Segoe UI", 10F);
-        AutoScaleDimensions = new SizeF(96F, 96F);
-        AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(520, 300);
+        AutoScaleMode = AutoScaleMode.None;
+        ClientSize = new Size(Aspecto.Px(520), Aspecto.Px(456));
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
+        Aspecto.Vestir(this);
+        Font = Aspecto.Letra(10F);
 
-        Poner(new Label { Text = "Mod cooperativo para SurrounDead", Font = new Font("Segoe UI", 14F, FontStyle.Bold) }, 20, 16, 480, 32);
-        Poner(new Label { Text = "No oficial y en pruebas. Guarda una copia de tus partidas.", ForeColor = SystemColors.GrayText }, 20, 50, 480, 24);
-        donde = Poner(new Label { AutoEllipsis = true }, 20, 86, 480, 44);
-        estado = Poner(new Label(), 20, 134, 480, 44);
-        instalar = Boton("Instalar", 20, 190, 480, 44, delegate { Instalar(); });
-        elegir = Boton("Elegir carpeta...", 20, 246, 150, 34, delegate { Elegir(); });
-        quitar = Boton("Quitar el mod", 185, 246, 150, 34, delegate { Quitar(); });
-        Boton("Cerrar", 350, 246, 150, 34, delegate { Close(); });
-        instalar.Font = new Font("Segoe UI", 12F, FontStyle.Bold);
+        Poner(new Paisaje(), 0, 0, 520, 150);
+        Poner(new Label { Text = "Mod cooperativo para SurrounDead", Font = Aspecto.Titular(21F) }, 20, 154, 480, 38);
+        Poner(new Label { Text = "No oficial y en pruebas. Guarda una copia de tus partidas.", ForeColor = Aspecto.Gastada }, 22, 192, 476, 22);
+        Poner(new Label { BackColor = Aspecto.Raya }, 24, 224, 472, 1);
+        Poner(new Senal { Cual = "carpeta" }, 24, 240, 26, 26);
+        rotuloDonde = Poner(new Label { ForeColor = Aspecto.Gastada }, 62, 234, 434, 20);
+        donde = Poner(new Label { AutoEllipsis = true, UseMnemonic = false }, 62, 253, 434, 22);
+        senal = Poner(new Senal(), 24, 286, 26, 26);
+        estado = Poner(new Label { TextAlign = ContentAlignment.MiddleLeft }, 62, 284, 434, 30);
+        instalar = Boton("Instalar", true, 22, 330, 476, 56, delegate { Instalar(); });
+        elegir = Boton("Elegir carpeta...", false, 22, 400, 152, 38, delegate { Elegir(); });
+        quitar = Boton("Quitar el mod", false, 184, 400, 152, 38, delegate { Quitar(); });
+        Boton("Cerrar", false, 346, 400, 152, 38, delegate { Close(); });
         carpeta = inicial ?? Juego.Buscar();
         Refrescar();
+        ActiveControl = instalar;
         BuscarNueva();
     }
 
@@ -395,8 +401,14 @@ class Ventana : Form
         }, TaskScheduler.FromCurrentSynchronizationContext());
     }
 
-    T Poner<T>(T c, int x, int y, int an, int al) where T : Control { c.SetBounds(x, y, an, al); Controls.Add(c); return c; }
-    Button Boton(string t, int x, int y, int an, int al, EventHandler h) { var b = new Button { Text = t }; b.Click += h; return Poner(b, x, y, an, al); }
+    T Poner<T>(T c, int x, int y, int an, int al) where T : Control
+    {
+        int px = Aspecto.Px(x), py = Aspecto.Px(y);
+        c.SetBounds(px, py, Aspecto.Px(x + an) - px, Aspecto.Px(y + al) - py);
+        Controls.Add(c);
+        return c;
+    }
+    Placa Boton(string t, bool principal, int x, int y, int an, int al, EventHandler h) { var b = new Placa(principal) { Text = t }; b.Click += h; return Poner(b, x, y, an, al); }
 
     void Refrescar()
     {
@@ -405,7 +417,9 @@ class Ventana : Form
         var ultima = Version.Incluida().Numero;
         if (Version.Comparable(publicada) > Version.Comparable(ultima)) ultima = publicada;
         bool nueva = puesto && Version.Comparable(ultima) > Version.Comparable(puesta);
-        donde.Text = hay ? "Juego encontrado en:\n" + Path.GetFullPath(Path.Combine(carpeta, @"..\..\..")) : "No encuentro SurrounDead. Pulsa «Elegir carpeta» y busca la del juego.";
+        rotuloDonde.Text = hay ? "Juego encontrado en" : "No encuentro SurrounDead";
+        donde.Text = hay ? Aspecto.RutaBonita(Path.GetFullPath(Path.Combine(carpeta, @"..\..\.."))) : "Pulsa «Elegir carpeta» y busca la del juego.";
+        senal.Cual = !hay ? "" : !puesto || nueva ? "nueva" : "bien";
         estado.Text = !hay ? "" : !puesto ? "Todo listo para instalar la versión " + ultima + "."
             : nueva ? "Hay una versión nueva: " + ultima + ". Tienes la " + puesta + "."
             : publicada == null ? "Tienes la versión " + puesta + "." : "Tienes la última versión: " + puesta + ".";
@@ -420,7 +434,7 @@ class Ventana : Form
         {
             if (d.ShowDialog(this) != DialogResult.OK) return;
             var c = Juego.CarpetaDelExe(d.SelectedPath);
-            if (c == null) { Decir("En esa carpeta no está SurrounDead.", MessageBoxIcon.Warning); return; }
+            if (c == null) { Decir("En esa carpeta no está SurrounDead.", true); return; }
             carpeta = c;
             Refrescar();
         }
@@ -446,32 +460,33 @@ class Ventana : Form
 
     void Quitar()
     {
-        if (MessageBox.Show(this, "¿Quitar el mod de SurrounDead? Tus partidas no se tocan.", Text,
-            MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+        if (Cartel.Preguntar(this, "¿Quitar el mod de SurrounDead? Tus partidas no se tocan."))
             Hacer("/desinstalar", delegate { return new Instalacion(carpeta).Desinstalar(); });
     }
 
     void Hacer(string orden, Func<string> accion)
     {
         Cursor = Cursors.WaitCursor;
-        try { Decir(accion(), MessageBoxIcon.Information); }
-        catch (Aviso e) { Decir(e.Message, MessageBoxIcon.Warning); }
+        instalar.Text = orden == "/instalar" ? "Instalando..." : "Quitando...";
+        Update();
+        try { Decir(accion()); }
+        catch (Aviso e) { Decir(e.Message, true); }
         catch (UnauthorizedAccessException)
         {
-            Decir("Windows pide permiso de administrador para escribir en la carpeta del juego. Te lo preguntará ahora.", MessageBoxIcon.Information);
+            Decir("Windows pide permiso de administrador para escribir en la carpeta del juego. Te lo preguntará ahora.");
             try
             {
                 var p = Process.Start(new ProcessStartInfo(Application.ExecutablePath,
                     orden + " /sincopia /mensaje /juego \"" + carpeta + "\"") { Verb = "runas", UseShellExecute = true });
                 p.WaitForExit();
             }
-            catch (System.ComponentModel.Win32Exception) { Decir("Sin ese permiso no se puede continuar.", MessageBoxIcon.Warning); }
+            catch (System.ComponentModel.Win32Exception) { Decir("Sin ese permiso no se puede continuar.", true); }
         }
-        catch (Exception e) { Decir("No se ha podido completar:\n" + e.Message, MessageBoxIcon.Error); }
+        catch (Exception e) { Decir("No se ha podido completar:\n" + e.Message, true); }
         finally { Cursor = Cursors.Default; Refrescar(); }
     }
 
-    void Decir(string t, MessageBoxIcon i) { MessageBox.Show(this, t, Text, MessageBoxButtons.OK, i); }
+    void Decir(string t, bool atencion = false) { Cartel.Decir(this, t, atencion); }
 }
 
 static class Programa
@@ -522,7 +537,7 @@ static class Programa
         var registro = Valor(a, "/registro");
         if (registro != null) File.WriteAllText(registro, texto, Encoding.UTF8);
         if (a.Contains("/mensaje"))
-            MessageBox.Show(texto, "SurrounDeadCoop", MessageBoxButtons.OK, codigo == 0 ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+            Cartel.Decir(null, texto, codigo != 0);
         return codigo;
     }
 }

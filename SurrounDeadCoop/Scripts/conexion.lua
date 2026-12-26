@@ -132,6 +132,11 @@ local function modoRaton(mando, si)
 end
 Conexion.modoRaton = modoRaton
 
+-- El juego quita el raton al anfitrion cuando otro cierra una ventana: si lo tenia, se le devuelve.
+function Conexion.devolverRaton(propio)
+    if ratonPropio then modoRaton(propio, true) end
+end
+
 -- Devuelve la direccion lista para Unreal, o nil y el motivo.
 function Conexion.direccion(texto)
     texto = tostring(texto or ""):gsub("%s+", "")
@@ -267,11 +272,12 @@ end
 -- Al correr, el juego avisa de la velocidad con mensajes que se pueden perder: las dos PCs
 -- calculan sitios distintos y el anfitrion lo devuelve atras a tirones. Entre amigos se da
 -- por bueno el sitio que dice cada uno.
+Conexion.enCoche = function() return false end -- lo pone main.lua: ahi lo lleva el coche
 local function fiarseDe(cuerpo, si)
     U.intentar("movimiento del invitado", function()
         local m = cuerpo.CharacterMovement
         m.bIgnoreClientMovementErrorChecksAndCorrection = si
-        m.bServerAcceptClientAuthoritativePosition = si
+        m.bServerAcceptClientAuthoritativePosition = si and not Conexion.enCoche(cuerpo)
     end)
 end
 
@@ -285,8 +291,15 @@ local ANDANDO = 1
 local hookDeTrepar = false
 
 local function alCambiarMovimiento(cuerpo, movimiento)
+    local enCoche = Conexion.enCoche(cuerpo)
     for _, g in pairs(mandos) do
-        if g.invitado and g.cuerpo and mismo(g.cuerpo, cuerpo) then
+        if g.invitado and g.cuerpo and mismo(g.cuerpo, cuerpo) and enCoche then
+            -- Ha subido a mitad del salto: solo hay que devolverle su tamano.
+            if g.trepa and movimiento ~= VOLANDO then
+                g.trepa, g.trasTrepar = false, nil
+                cuerpo.CapsuleComponent:SetCapsuleSize(30, 82, true)
+            end
+        elseif g.invitado and g.cuerpo and mismo(g.cuerpo, cuerpo) then
             local trepa = movimiento == VOLANDO
             fiarseDe(cuerpo, false)
             g.trepa, g.trasTrepar, g.trepandoMs = trepa, TRAS_TREPAR_MS, 0
@@ -755,8 +768,24 @@ function Conexion.revisarMovimiento()
         if modo == "solo" then return end
         local propio = gs():GetPlayerController(gi, 0)
         if not U.valido(propio) then return end
-        Movimiento.revisar(modo, propio, propio:K2_GetPawn(), esJugador)
+        local mandosInvitados = {}
+        if modo == "anfitrion" then
+            for _, g in ipairs(Conexion.invitados()) do mandosInvitados[#mandosInvitados + 1] = g.mando end
+        end
+        Movimiento.revisar(modo, propio, propio:K2_GetPawn(), esJugador, mandosInvitados)
     end)
+end
+
+-- El modo y, en cooperativo, el mando y el personaje de esta PC (nil si no tiene).
+function Conexion.propio()
+    local gi = instancia()
+    if not gi or pendiente then return "solo" end
+    local modo = U.modo(gi)
+    if modo == "solo" then return modo end
+    local propio = gs():GetPlayerController(gi, 0)
+    if not U.valido(propio) then return modo end
+    local cuerpo = propio:K2_GetPawn()
+    return modo, propio, esJugador(cuerpo) and cuerpo or nil
 end
 
 -- accion(mando, cuerpo) con los de esta PC, solo si esta jugando en cooperativo.
