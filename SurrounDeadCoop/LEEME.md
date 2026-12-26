@@ -1,0 +1,113 @@
+# SurrounDeadCoop (borrador)
+
+Mod de Lua para UE4SS. **El 25/12/2026 se jugó de verdad con tres personas:** Steam conecta y se puede jugar juntos. Esta versión corrige los fallos que salieron ahí. Los arreglos han pasado las pruebas del simulador, pero **todavía no se han comprobado dentro del juego**.
+
+## Cómo se juega
+Todos necesitan el juego, Steam abierto, la misma versión y este mod. **Antes, copia de las partidas guardadas en cada PC.**
+
+1. **Anfitrión:** menú principal, **Multijugador**, **Crear partida**. Sale la **sala de espera** con su código.
+2. **Anfitrión:** pasa el código a los demás.
+3. **Invitados:** **Multijugador**, pegan el código y pulsan **Unirse**. Entran en la sala y esperan. Se puede entrar también más tarde.
+4. **Anfitrión:** cuando estén todos, **Empezar**, y entra con New o Load. Los demás aparecen a su lado sin hacer nada.
+5. **Para terminar:** el invitado, F7 y **Salir de la partida**. Si el anfitrión vuelve al menú con el invitado dentro, la partida se cierra para todos.
+
+En red local, sin los servidores de Steam: `RED_LOCAL = true` en el anfitrión y su IP en lugar del código.
+
+| Tecla | Qué hace |
+|---|---|
+| F7 | Abrir o cerrar el panel |
+| Ctrl+F8 | Resumen en `UE4SS.log` |
+| Ctrl+F9, Ctrl+F10, Ctrl+F11 | Lo mismo que los botones de crear, unirse y dar personaje |
+
+## Pantallas
+- **Botón "Multijugador"** en el menú principal, con el estilo del juego.
+- **Panel:** código propio, crear, unirse, cancelar, cerrar y salir. Recuerda el último código usado (`ultimo_codigo.txt`, en la carpeta del mod).
+- **Sala de espera:** quién está y si ha terminado de cargar. Al invitado se le quita sola cuando recibe su personaje.
+- **Pantalla de muerte propia**, solo para quien muere. Sustituye a la del juego, cuyo botón borra los personajes de todos.
+- **Avisos** arriba, en el centro: partida abierta, no se pudo conectar, el otro ha muerto, conexión perdida...
+- **Lista** a la derecha: nombre del compañero, distancia o si ha muerto.
+- **Marca** con su nombre sobre el personaje.
+
+Se quitan con `PANTALLAS`, `LISTA_JUGADORES` y `MARCA_COMPANERO` en `Scripts/config.lua`. En partida individual solo aparece el botón del menú.
+
+## Qué hace
+- **Conexión:** abre la partida a otro jugador, lleva al invitado directo al valle y le da personaje. El juego solo sabe hacerlo con el primer jugador.
+- **Controlador de red:** el juego lo configura con un nombre que Unreal 5.6 no encuentra, y por eso no podía abrir partidas. El mod lo corrige en memoria.
+- **Partidas guardadas:** el invitado usa una ranura aparte (`CoopInvitado`) y no carga la suya. En el anfitrión, el personaje del invitado se marca para no guardarse.
+- **Muertes:** el juego da por hecho que quien muere es siempre el primer jugador. El mod devuelve al anfitrión su control, sus habilidades y sus estadísticas, y crea el personaje nuevo directamente para quien lo pidió.
+- **Caer herido:** con alguien en pie, un golpe mortal no mata: el jugador se sienta en el suelo, no recibe daño y los zombis lo dejan. Si un compañero se **agacha a su lado 5 segundos**, se levanta con el 15 % de la vida. Si nadie llega en 60 segundos, muere. Conduciendo, o si cae el último en pie, se muere como siempre. Se ajusta en `config.lua`; manda lo que ponga el anfitrión.
+- **Aspecto de los jugadores:** el anfitrión cuenta a los demás qué cuerpo, ropa, cara y pelo lleva cada uno, y lo repite cada pocos segundos.
+- **Movimiento:** los personajes tienen prioridad en la red y el anfitrión acepta la posición que dice cada invitado. Entre desconocidos permitiría hacer trampas.
+- **Vallas:** al saltar, el juego solo encoge el cuerpo en la PC de quien salta, y en la del anfitrión chocaba. El mod lo encoge también ahí.
+- **Objetos:** activa la replicación en las dos clases base de los objetos recogibles, de las que heredan las 704. Incluye las armas, así que sus funciones `SERVER_*` deberían poder viajar.
+- **Muerte del zombi:** en la PC del invitado hace la parte visual de `Death()`: caída, colisiones, sonido y animación. No da experiencia ni logros.
+- **Zombis iguales:** el anfitrión cuenta al invitado la malla, el material, el tamaño y el tipo (reptador, velocista, gritón...) de cada zombi cercano. Lo repite cada pocos segundos, así que un envío perdido se corrige solo.
+- **Ataques a la vista:** el invitado ve los ataques, empujones y golpes recibidos de zombis y jefes. El daño lo decide solo el anfitrión: en la PC del invitado se anula el golpe que va dentro de la animación. Si no se pudiera anular, el mod no muestra la animación y avisa en el registro.
+
+## Qué no hace
+- El invitado no conserva nada: empieza con el equipo de una partida nueva, y al salir lo pierde todo.
+- **Vehículos:** quien conduce se ve de pie en la carretera y el coche no se mueve para los demás. Sin arreglar.
+- No hay lista de partidas ni invitación por Steam: se entra con el código. Solo está pensado para el valle.
+- No sincroniza los animales, los golpes cuerpo a cuerpo de los jugadores ni los contenedores ya saqueados.
+- En los zombis quedan diferencias: el blindaje de algunos perros, el nombre que sale al mirarlos ("Shambler" de más), el fuego y la explosión del granadero.
+- El cadáver puede quedar en una postura o un lugar algo distinto en cada PC.
+
+## Archivos
+| Archivo | Para qué |
+|---|---|
+| `Scripts/config.lua` | Ajustes. Pantallas, `DondeAparece` (sitio del invitado) y `FrecuenciaDeRed` (tráfico por objeto) |
+| `Scripts/conexion.lua` | Crear partida, unirse y personaje del invitado |
+| `Scripts/pantallas.lua` | Botón del menú, sala de espera, pantalla de muerte, panel, avisos, lista y marca |
+| `Scripts/interfaz.lua` | Piezas con las que se dibujan las pantallas |
+| `Scripts/codigo.lua` | Código propio y último código usado |
+| `Scripts/objetos.lua` | Replicación de objetos |
+| `Scripts/zombis.lua` | Muerte del zombi |
+| `Scripts/zombis_red.lua` | Aspecto y ataques de los zombis |
+| `Scripts/jugadores_red.lua` | Aspecto de los jugadores |
+| `Scripts/heridos.lua` | Caer herido y reanimar |
+| `Scripts/progreso.lua` | Protege las habilidades y estadísticas del anfitrión |
+| `Scripts/correo.lua` | Mensajes del anfitrión al invitado, en cola para no cortar la conexión |
+| `Scripts/main.lua` | Une todo y registra los avisos de UE4SS |
+| `Scripts/util.lua` | Funciones comunes |
+
+## Cuando se quiera probar
+1. En las dos PCs, abrir `SurrounDeadCoop-Instalador.exe` y pulsar **Instalar**. Pone UE4SS 4.0.0 y el mod, y guarda una copia de las partidas. También sirve para quitarlo o actualizarlo: busca la última versión en GitHub y, si no hay internet, usa la que trae.
+2. A mano: UE4SS 4.0 o posterior, copiar `SurrounDeadCoop` a su carpeta `Mods` y añadir `SurrounDeadCoop : 1` a `mods.txt`.
+3. Abrir una partida individual y buscar en `UE4SS.log` dos líneas "Replicacion activada" y ninguna "FALLO".
+4. Con una sola PC: Multijugador, Crear partida, y comprobar que sale "Partida abierta" y que se puede entrar en una partida.
+5. Con dos PCs: seguir "Cómo se juega", pulsar Ctrl+F8 en ambas y comparar los resúmenes.
+
+En partida individual el mod no cambia los objetos uno a uno, pero sí deja activada la replicación en las clases base. No debería notarse; aun así, conviene desactivarlo para jugar solo.
+
+## Confirmado en el juego (una PC, como anfitrión)
+- UE4SS 4.0.0 arranca con el juego y el mod carga sin fallos.
+- Ctrl+F9 abre la partida por Steam. Se puede empezar una partida nueva, caminar y usar el inventario.
+- Los objetos y los zombis quedan marcados para enviarse por red.
+- Se puede crear un segundo personaje, marcarlo para no guardarse, cambiar el control y devolverlo.
+- La muerte visual del zombi se aplica entera, sin errores.
+- La limpieza de la interfaz repetida deja solo la buena.
+- El botón del menú, el panel y los avisos se ven y responden al ratón, y F7 devuelve el control al juego al cerrarse.
+- Un código mal escrito se explica en el panel. Una conexión sin respuesta avisa a los 10 segundos y vuelve al menú. También se puede cancelar.
+- Crear partida, jugar, volver al menú con el botón del juego y cerrar la partida, todo seguido y sin errores.
+- La lista y la marca, con un personaje de prueba haciendo de compañero.
+- En partida individual no se dibuja nada, los objetos no cambian y se puede guardar.
+
+## Lo que hay que confirmar con dos jugadores
+- Que la ropa y la cara se ven bien en las otras PCs, también al cambiarse.
+- Que los demás se mueven con fluidez. La causa de los tirones no está demostrada: se han corregido las dos más probables.
+- Que cada uno ve solo su muerte y reaparece sin afectar a los demás.
+- La sala de espera del invitado.
+- Caer herido y reanimar, y que la postura en el suelo se ve bien en las otras PCs.
+- Que la partida se cierra para los dos cuando el anfitrión vuelve al menú.
+- Que el invitado puede moverse, ver su interfaz e interactuar. Hay código del juego que siempre mira al primer jugador.
+- **Que marcar al invitado para no guardarse funciona de verdad.** Es la misma llamada que usa el juego, pero depende de un complemento cuyo código no se ha visto.
+- Que el aviso `OnRep_IsDead?` salta en el invitado. Si no, la revisión periódica lo cubre.
+- **Que los mensajes de zombis llegan.** En el Ctrl+F8 del invitado, "aspectos aplicados" y "animaciones vistas" deben subir.
+- **Que el golpe se anula.** "Golpes anulados" debe subir con cada ataque. Si se queda en 0 mientras suben las animaciones, poner `ATAQUES_ZOMBI = false`.
+- Que el zombi reptador queda a la altura correcta en el invitado.
+- Que se oye el sonido al morir un zombi.
+- Que el rendimiento aguanta con cientos de objetos replicados.
+- "Sueltos (invitado)" en el resumen debería ser casi 0. Si es alto, el invitado está creando objetos propios.
+
+## Pruebas sin el juego
+`py pruebas/ejecutar.py` ejecuta el mod en un simulador, con la DLL de Lua de OBS u otra que se indique. Es LuaJIT (Lua 5.1), y UE4SS usa Lua 5.4. Comprueba la lógica, no el comportamiento real del juego.
