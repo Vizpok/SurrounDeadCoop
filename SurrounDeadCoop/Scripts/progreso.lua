@@ -5,9 +5,11 @@
 -- estadisticas es el. Se apuntan a menudo y se reponen cuando el muerto era otro.
 local Progreso = {}
 
-local ESTADISTICAS = { "ZombieKills", "BossZombieKills", "AnimalKills", "HumanKills", "DaysSurvived",
+Progreso.ESTADISTICAS = { "ZombieKills", "BossZombieKills", "AnimalKills", "HumanKills", "DaysSurvived",
     "DistanceTravelled", "InfestationsDestroyed" }
-local HABILIDADES = { "FitnessStaminaMultiplier", "StrengthSpeedMultiplier" }
+local HABILIDADES = { "FitnessStaminaMultiplier", "FitnessStaminaRegainMultiplier", "FitnessSwimmingMultiplier",
+    "StrengthSpeedMultiplier" }
+Progreso.HABILIDADES = HABILIDADES
 for _, h in ipairs({ "Fitness", "Strength", "Toughness", "Sneaking", "FirstAid", "Reloading", "Marksmanship",
     "Thief", "Fishing", "Scavenging" }) do
     local actual = h == "Toughness" and "Toughess" or h -- el juego lo escribe asi
@@ -28,7 +30,7 @@ local function copiar(objeto, campos)
 end
 
 function Progreso.apuntar(mando)
-    apuntado = { mando = copiar(mando, ESTADISTICAS), habilidades = copiar(mando.PassiveSkillsComponent, HABILIDADES) }
+    apuntado = { mando = copiar(mando, Progreso.ESTADISTICAS), habilidades = copiar(mando.PassiveSkillsComponent, HABILIDADES) }
 end
 
 function Progreso.reponer(mando)

@@ -10,6 +10,11 @@ local Config = require("config")
 local Progreso = require("progreso")
 local Movimiento = require("movimiento")
 local Ganchos = require("ganchos")
+local Correo = require("correo")
+local Codigo = require("codigo")
+local Archivo = require("archivo")
+local Mochilas = require("mochilas")
+local MiProgreso = require("miprogreso")
 
 local Conexion = {}
 
@@ -34,11 +39,14 @@ local VELOCIDAD = 200000 -- bytes por segundo y jugador; el juego trae la mitad
 local VECES_POR_SEGUNDO = 1000 -- tope de envios; los de verdad los marca la velocidad del juego
 local ESPERA_MAPA_MS = 2000
 local ESCONDIDO = 1 -- ESlateVisibility::Collapsed
+local HIERBA = "Character.GrassInteract"
+local ESPERAR_CLAVE_MS = 5000 -- lo que se espera a que un invitado diga quien es
 local LIMPIEZAS = 10 -- revisiones tras un cruce: la interfaz sobrante tarda en salir
 
 local pendiente, mapaCargado, fuiInvitado = nil, false, false -- pendiente: "crear", "unirse" o "salir"
 local conectandoMs, enMenu = 0, 0
 local menuVisto, rondas = nil, 0
+local hierbaPropia = false -- invitado: tenia puesto el efecto de la hierba, para devolverselo
 local ajustesPropios -- los de su partida individual, para devolverlos al volver
 local mandos, sueltos, cuerpoPropio, miCuerpo
 local hooksDeReaparecer = false
@@ -46,6 +54,8 @@ local limpiezas = 0
 local muerto        -- nil, "elegir" o "reapareciendo": lo que le toca ver a ESTE jugador
 local esperaMs = 0
 local ratonPropio = false -- anfitrion: si tenia el raton a la vista en la ultima revision
+local valleListo, cuerpoListo = false, false -- invitado: el juego ya no va a poner a cero su progreso
+local callado = 0 -- invitado: hace cuanto que ha dicho quien es
 local miradas, vueltas, ratonAntes = 0, 0, false -- cuando buscar la pantalla de muerte del juego
 Conexion.pantallaDeMuerte = false -- true si hay quien dibuje una propia
 
@@ -57,7 +67,8 @@ function Conexion.reiniciar()
     muerto = nil
     Progreso.reiniciar()
     enMenu, menuVisto = 0, nil
-    limpiezas = 0
+    limpiezas, callado = 0, 0
+    valleListo, cuerpoListo = false, false
     miradas, vueltas, ratonAntes = 0, 0, false
 end
 Conexion.reiniciar()
@@ -221,6 +232,7 @@ function Conexion.unirse(codigo)
     -- Antes de conectar: si no se puede proteger la partida propia, no se entra.
     guardado():SetCurrentSaveGameName(gi, RANURA_INVITADO)
     fuiInvitado = true
+    if Config.GUARDAR_INVITADOS then MiProgreso.conectar(destino) end
     ajustesPropios = { guardar = gi["AllowSaving?"], nueva = gi["NewGame?"] }
     pendiente, conectandoMs = "unirse", 0
     U.aviso("Conectando...")
@@ -251,17 +263,67 @@ end
 
 -- Como lo hace el juego en una partida nueva: la ropa y el equipo inicial se piden entre
 -- crear el personaje y terminarlo. Devuelve algo no valido si el sitio esta ocupado.
-local function nacerConRopa(mando, sitio)
+local function nacerConRopa(mando, sitio, equipoInicial)
     local donde = { Translation = sitio, Rotation = { X = 0, Y = 0, Z = 0, W = 1 }, Scale3D = { X = 1, Y = 1, Z = 1 } }
     local clase = biblioteca(Conexion.CLASES.jugador)
     local nuevo = gs():BeginDeferredActorSpawnFromClass(mando, clase, donde, NO_SI_CHOCA, nil, ESCALA)
     if not U.valido(nuevo) then return nil end
-    nuevo["SpawnStartingItems?"] = true
+    nuevo["SpawnStartingItems?"] = equipoInicial
     return gs():FinishSpawningActor(nuevo, donde, ESCALA)
+end
+
+local function noRepetir(g) -- la misma cuenta dos veces: solo se guarda al primero
+    for _, o in pairs(mandos) do
+        if o ~= g and o.clave == g.clave and o.cuerpo and not o.sinGuardar and U.existe(o.mando) then g.sinGuardar = true end
+    end
+end
+
+-- Para saber que equipo guardado es el suyo: su codigo de Steam, que dice su PC, o su nombre.
+local function claveDe(g)
+    if g.clave and g.cuerpo then return g.clave end -- ya se decidio con su primer personaje
+    if not g.clave then
+        local nombre = g.mando.PlayerState:GetPlayerName():ToString()
+        g.clave = "n_" .. nombre:gsub("[^%w]", "_"):sub(1, 40) .. "_" .. Archivo.suma(nombre)
+    end
+    noRepetir(g)
+    return g.clave
+end
+
+local function alPresentarse(mando, codigo)
+    if not codigo:match("^7656119%d%d%d%d%d%d%d%d%d%d$") then return end
+    local g = registro(mando)
+    if g.cuerpo or g.clave then return end
+    g.clave = codigo
+end
+
+-- Con lo que llevaba la ultima vez en esta partida o, si no hay nada, con el equipo inicial.
+local function nacer(g, sitio, guardado)
+    local nuevo = nacerConRopa(g.mando, sitio, guardado == nil)
+    if not guardado or not U.existe(nuevo) then return nuevo end
+    if U.intentar("devolver lo que llevaba", function() Mochilas.poner(nuevo, guardado) end) then
+        U.aviso("El invitado vuelve con lo que llevaba.")
+        return nuevo
+    end
+    Mochilas.apartar(g)
+    nuevo:K2_DestroyActor()
+    return nacerConRopa(g.mando, sitio, true)
+end
+
+-- El juego envia la posicion del personaje por dos caminos. Uno es el de Unreal para personajes, que
+-- respeta al que lo maneja y suaviza a los demas. El otro es la capsula del cuerpo, que el juego
+-- marco para copiarse tal cual: cada envio devolvia al invitado al sitio donde estaba un ping antes,
+-- varias veces por segundo. Con uno basta. Para ir sentado en un coche Unreal usa un tercero.
+local function posicionPorUnSoloCamino(cuerpo)
+    U.intentar("capsula sin copiar", function()
+        local c = cuerpo.CapsuleComponent
+        if c.bReplicates == true then c:SetIsReplicated(false) end
+        if c.bReplicates == true then error("el juego no acepto el cambio") end
+    end)
 end
 
 -- Que los demas lo vean siempre y con prioridad sobre objetos y zombis.
 local function destacar(cuerpo)
+    posicionPorUnSoloCamino(cuerpo)
     U.intentar("dar prioridad al personaje", function()
         cuerpo.bAlwaysRelevant = true
         cuerpo.NetPriority = 10
@@ -344,11 +406,17 @@ end
 -- dueno para siempre, y a el le ensena la interfaz y la pantalla de muerte.
 local function crearCuerpo(g, centro)
     g.rendido = true -- un solo intento; F7 permite otro
-    local nuevo
+    local nuevo, guardado
+    if Config.GUARDAR_INVITADOS then
+        U.intentar("leer lo que llevaba", function()
+            claveDe(g)
+            guardado = Mochilas.leer(g)
+        end)
+    end
     for intento = 1, 20 do
         local d = Config.DondeAparece(intento)
         if not d then break end
-        nuevo = nacerConRopa(g.mando, { X = centro.X + d.X, Y = centro.Y + d.Y, Z = centro.Z + d.Z })
+        nuevo = nacer(g, { X = centro.X + d.X, Y = centro.Y + d.Y, Z = centro.Z + d.Z }, guardado)
         if U.existe(nuevo) then break end
     end
     if not U.existe(nuevo) then
@@ -374,6 +442,7 @@ local function crearCuerpo(g, centro)
     end
     g.cuerpo, g.rendido, g.sinCuerpo, g.murio = nuevo, false, 0, false
     g.trepa, g.trasTrepar = nil, nil
+    Mochilas.haNacido(g)
     U.aviso("El invitado ya tiene personaje.")
     return true
 end
@@ -399,6 +468,10 @@ local function atender(g)
     g.total = g.total + Conexion.REVISION_MS
     if g.valle then g.tras = g.tras + Conexion.REVISION_MS end
     if g.tras >= Config.ESPERA_PERSONAJE_MS or g.total >= LIMITE_SIN_AVISO_MS then
+        if Config.GUARDAR_INVITADOS and not g.clave then
+            g.sinClave = (g.sinClave or 0) + Conexion.REVISION_MS
+            if g.sinClave <= ESPERAR_CLAVE_MS then return end
+        end
         crearCuerpo(g, cuerpoPropio:K2_GetActorLocation())
     end
 end
@@ -415,6 +488,7 @@ local function cuidarAlAnfitrion(propio)
     for _, g in pairs(mandos) do
         if g.cuerpo and not g.murio and U.existe(g.cuerpo) and not vivo(g.cuerpo) then
             g.murio, nuevaMuerte = true, true
+            U.intentar("olvidar lo que llevaba", function() Mochilas.morir(g) end)
         end
     end
     if not vivo(cuerpoPropio) then return end
@@ -483,6 +557,9 @@ local function revisarAnfitrion(gi)
             U.intentar("atender al invitado", function() atender(g) end)
         end
     end
+    if Config.GUARDAR_INVITADOS then
+        U.intentar("guardar a los invitados", function() Mochilas.revisar(mandos, Conexion.REVISION_MS) end)
+    end
 end
 
 -- El invitado pide reaparecer y el juego crea el personaje... para el jugador 0, que queda
@@ -507,6 +584,7 @@ local function alReaparecer(contexto, juntoAOtro)
     if g.vetado or vivo(mando:K2_GetPawn()) then return end -- pulso dos veces
     if juntoAOtro and U.existe(anterior) then sitio = anterior:K2_GetActorLocation() end
     local cadaver = g.cuerpo
+    U.intentar("olvidar lo que llevaba", function() Mochilas.morir(g) end)
     if crearCuerpo(g, sitio) and U.existe(cadaver) then cadaver:K2_DestroyActor() end
 end
 
@@ -554,6 +632,7 @@ function Conexion.forzarPersonaje()
     for _, g in pairs(mandos) do
         if g.invitado and not g.vetado and U.existe(g.mando) and not vivo(g.mando:K2_GetPawn()) then
             local cadaver = g.cuerpo
+            if U.existe(cadaver) then U.intentar("olvidar lo que llevaba", function() Mochilas.morir(g) end) end
             if crearCuerpo(g, cuerpoPropio:K2_GetActorLocation()) and U.existe(cadaver) then cadaver:K2_DestroyActor() end
         end
     end
@@ -608,6 +687,14 @@ function Conexion.reaparecer(alAzar)
         local cadaver = cuerpoPropio
         if U.existe(cadaver) and not vivo(cadaver) and esJugador(cadaver) then
             U.intentar("quitar la interfaz del cadaver", function() cadaver:ClearUI() end)
+            -- Con "conservar el inventario", si despues murio un invitado, el juego apunto lo de el.
+            U.intentar("conservar lo del anfitrion", function()
+                if not Mochilas.conserva() then return end
+                local k, c = propio.KeepInventory, cadaver.BP_JigMultiplayer
+                k.MainJigContainers_15_DA110C204443D2AB30E541A1550FC694 = c.MainJigContainers
+                k.MainUIDs_16_CFDC4BBB4BB8861F7FAD1A9EED2D8711 = c.MainContainersIDs
+                k.Weights_10_948F84EE41B20820DD51D98A692CD033 = c.InventoryWeight
+            end)
             cadaver:K2_DestroyActor()
         end
     end
@@ -627,8 +714,35 @@ local function prepararMapa(cuerpo)
     end)
 end
 
+-- Para doblar la hierba, la PC del invitado manda al anfitrion un mensaje fiable en CADA imagen, y
+-- solo sirve para que la vea doblarse el. Si el anfitrion se para unos segundos se juntan mas de los
+-- que Unreal admite y corta la conexion.
+local function avisosDeHierba(contexto, si)
+    local k = biblioteca("/Script/Engine.Default__KismetSystemLibrary")
+    local antes = k:GetConsoleVariableBoolValue(HIERBA) == true
+    if antes ~= si then
+        k:ExecuteConsoleCommand(contexto, HIERBA .. (si and " 1" or " 0"), nil)
+        if k:GetConsoleVariableBoolValue(HIERBA) ~= si then error("el juego no acepto el cambio") end
+    end
+    return antes
+end
+
+-- Unos segundos despues de cargar el valle y de recibir personaje, lo que llegue mas tarde: antes
+-- el juego aun pone a cero el nivel, y ese cero se guardaria encima de lo bueno.
+local function devolverProgreso()
+    if not valleListo or not cuerpoListo then return end
+    Conexion.conCuerpoPropio(function(mando, cuerpo)
+        if MiProgreso.devolver(mando, cuerpo) == false then
+            Ganchos.despues(MiProgreso.REPETIR_MS, "devolver tu progreso", devolverProgreso)
+        end
+    end)
+end
+
 local function alTenerCuerpo(propio, cuerpo)
     miCuerpo = cuerpo:GetFullName()
+    U.intentar("callar la hierba", function()
+        if avisosDeHierba(propio, false) then hierbaPropia = true end
+    end)
     U.aviso("Ya tienes personaje.")
     U.intentar("cerrar el menu", function()
         for _, nombre in ipairs({ "MenuWidget_C", "PressAnyKeyWidget_C" }) do
@@ -638,6 +752,14 @@ local function alTenerCuerpo(propio, cuerpo)
     -- El juego hace esto al dar personaje, pero solo en la PC del anfitrion.
     U.intentar("raton y teclado", function() modoRaton(propio, false) end)
     U.intentar("preparar el mapa", function() prepararMapa(cuerpo) end)
+    if not Config.GUARDAR_INVITADOS then return end
+    cuerpoListo = false
+    local este = miCuerpo
+    Ganchos.despues(MiProgreso.ESPERA_MS, "devolver tu progreso", function()
+        if este ~= miCuerpo then return end -- ya tiene otro: le toca al suyo
+        cuerpoListo = true
+        devolverProgreso()
+    end)
 end
 
 local function revisarInvitado(gi)
@@ -655,6 +777,13 @@ local function revisarInvitado(gi)
             table.remove(sueltos, i)
             U.intentar("quitar personaje suelto", function() s.actor:K2_DestroyActor() end)
         end
+    end
+    if Config.GUARDAR_INVITADOS and not miCuerpo then
+        if callado <= 0 then
+            callado = ESPERAR_CLAVE_MS
+            Correo.pedir(propio, "soy", Codigo.propio() or "0")
+        end
+        callado = callado - Conexion.REVISION_MS
     end
     local cuerpo = propio:K2_GetPawn()
     -- Vuelve a pasar con otro personaje cada vez que el invitado reaparece.
@@ -679,12 +808,21 @@ Conexion.alNacer = {
         instancia():Event_LoadLevel(FName(VALLE))
     end,
     valle = function(_, modo)
+        if modo ~= "invitado" and Config.GUARDAR_INVITADOS then
+            local gi = instancia()
+            Mochilas.empezar(gi, gi["NewGame?"] == true) -- enseguida el juego le quita la marca
+        end
         if modo ~= "invitado" then return end
         -- Dentro de 2 s el juego creara un personaje local. Como "partida nueva" no
         -- carga encima los objetos ni el inventario de la partida del invitado.
         local gi = instancia()
         gi["NewGame?"] = true
         gi["AllowSaving?"] = false
+        if not Config.GUARDAR_INVITADOS then return end
+        Ganchos.despues(MiProgreso.ESPERA_MS, "devolver tu progreso", function()
+            valleListo = true
+            devolverProgreso()
+        end)
     end,
     jugador = function(actor, modo)
         if modo == "anfitrion" then return engancharTrepar() end
@@ -700,6 +838,7 @@ local function comprobarCarga(gi, modo)
     mapaCargado = false
     local pedido = pendiente
     pendiente = nil
+    local aSalvo = modo == "solo" and MiProgreso.cerrar()
     if pedido == "crear" then
         U.aviso(modo == "anfitrion" and "Partida abierta. Pasa tu código a los demás."
             or "El juego no pudo abrir la partida. ¿Está Steam abierto?")
@@ -708,13 +847,15 @@ local function comprobarCarga(gi, modo)
     elseif pedido == "salir" then
         U.aviso("Has salido de la partida de dos.")
     elseif fuiInvitado and modo == "solo" then
-        U.aviso("Se ha perdido la conexión con el anfitrión.")
+        U.aviso("Se ha perdido la conexión con el anfitrión.%s", aSalvo and " Tu progreso queda guardado." or "")
     end
     if fuiInvitado and modo == "solo" then
         fuiInvitado = false
         -- El juego los pone al entrar en partida; se devuelven por si acaso.
         gi["AllowSaving?"], gi["NewGame?"] = ajustesPropios.guardar, ajustesPropios.nueva
         guardado():SetCurrentSaveGameName(gi, "") -- la ranura normal del juego
+        if hierbaPropia then U.intentar("devolver la hierba", function() avisosDeHierba(gi, true) end) end
+        hierbaPropia = false
     end
 end
 
@@ -775,6 +916,9 @@ function Conexion.revisarMovimiento()
         Movimiento.revisar(modo, propio, propio:K2_GetPawn(), esJugador, mandosInvitados)
     end)
 end
+
+-- Barato, para preguntarlo en cada imagen: solo con personaje en la partida de otro.
+function Conexion.soyInvitado() return miCuerpo ~= nil and not pendiente end
 
 -- El modo y, en cooperativo, el mando y el personaje de esta PC (nil si no tiene).
 function Conexion.propio()
@@ -876,15 +1020,28 @@ function Conexion.invitados()
     return lista
 end
 
+function Conexion.enganchar()
+    Correo.atender("soy", alPresentarse)
+    Mochilas.enganchar(function() return mandos end)
+end
+
+-- En la PC del invitado, de vez en cuando.
+function Conexion.guardarProgreso()
+    if Conexion.soyInvitado() then Conexion.conCuerpoPropio(function(mando) MiProgreso.guardar(mando) end) end
+end
+
 function Conexion.resumen()
-    local invitados, cuerpos = 0, 0
+    local invitados, cuerpos, copiadas = 0, 0, 0
     for _, g in pairs(mandos) do
         if g.invitado then invitados = invitados + 1 end
-        if vivo(g.cuerpo) then cuerpos = cuerpos + 1 end
+        if vivo(g.cuerpo) then
+            cuerpos = cuerpos + 1
+            if g.cuerpo.CapsuleComponent.bReplicates == true then copiadas = copiadas + 1 end
+        end
     end
     local gi = instancia()
-    return string.format("conexion: modo %s, %d invitados, %d con personaje (anfitrion), personaje propio %s (invitado)",
-        tostring(gi and U.modo(gi)), invitados, cuerpos, miCuerpo and "si" or "no")
+    return string.format("conexion: modo %s, %d invitados, %d con personaje, %d con la posicion por dos caminos (anfitrion), personaje propio %s (invitado)",
+        tostring(gi and U.modo(gi)), invitados, cuerpos, copiadas, miCuerpo and "si" or "no")
 end
 
 return Conexion

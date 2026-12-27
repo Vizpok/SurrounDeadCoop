@@ -32,6 +32,7 @@ local ZONAS = { "InRefuellingArea?", "InRepairingArea?", "InStorageArea?", "IsHe
 local MENSAJE = 14
 local LLENO, NO_EXISTE, COMPRADO, SIN_COMPRA, HERIDO, ASIENTO = 16, 17, 18, 19, 20, 20 -- ASIENTO + numero
 local ESTADO = 25 -- gasolina y vida de un coche, sin que nadie haya subido
+local SIN_SITIO, FRENA = 26, 27 -- por que no puede cambiar de asiento
 local NUMEROS = 255
 
 local CONDUCTOR, ASIENTOS, ATRAS, AGACHADO = 1, 4, 85, 30 -- los dos ultimos, en centimetros
@@ -49,6 +50,9 @@ local SIN_NOTICIAS_S, OLVIDAR_S = 1, 3
 local LEJOS = 1500         -- cm entre el coche del invitado y el del anfitrion para ser el mismo
 local COMPRAS_S, PRECIO_MAXIMO = 3, 100000
 local MIRAR_S, ESTADO_MS = 0.3, 300
+local ENTRE_CAMBIOS_S = 1    -- entre dos pulsaciones de la tecla de cambiar de asiento
+local PARADO = 150           -- cm/s: mas deprisa no se suelta el volante
+local ATASCO_MS, ATASCOS, QUIETO = 1000, 5, 20 -- pisando y por debajo de QUIETO (cm/s) = atascado
 local CAMBIO_S = 3           -- para no cambiar de coche una y otra vez si las dos PCs no se aclaran
 
 local mio        -- el viaje de esta PC: { cuerpo, coche, asiento, numero, ms, guia, sueno, envioMs, gasolina }
@@ -193,6 +197,13 @@ local function contar(mando, v)
         vel.X, vel.Y, vel.Z, w, v.coche.VehicleMovementComponent:GetSteeringInput(), gasolinaDe(v)))
 end
 
+-- Unreal guarda el ultimo sitio que mando el anfitrion y sigue llevando el coche alli, aunque ya no se
+-- le haga caso: lo dormia en cuanto arrancaba y solo se movian las ruedas. Elegir otra vez el modo
+-- normal borra ese destino.
+local function soltar(coche)
+    U.intentar("soltar el coche", function() coche:SetPhysicsReplicationMode(0) end)
+end
+
 -- Mientras conduce, su coche va por libre: las correcciones del anfitrion llegan tarde y tirarian
 -- de el hacia atras.
 local function tomarVolante(v)
@@ -201,6 +212,7 @@ local function tomarVolante(v)
     v.guia, v.sueno = true, x.SleepThreshold
     x.SleepThreshold = 0
     v.coche:SetReplicateMovement(false)
+    soltar(v.coche)
 end
 
 local function dejarVolante(v, mando)
@@ -224,9 +236,39 @@ local function cualEs(coche)
     return string.format("%s %.1f %.1f %.1f", coche:GetClass():GetFullName():match("[%w_]+$"), p.X, p.Y, p.Z)
 end
 
+-- Pisa o gira y el coche no se mueve: se apunta por que, para el registro del anfitrion, y se quita
+-- todo lo que puede estar sujetandolo. Cuenta tambien el volante: sin motor o sin gasolina el juego
+-- pone el gas a 0.
+local function vigilarAtasco(mando, v)
+    local x, malla = v.coche.VehicleMovementComponent, v.coche.Mesh
+    local rapidez = largo(malla:GetPhysicsLinearVelocity(nada()))
+    local gas, freno, volante = x:GetThrottleInput(), x:GetBrakeInput(), x:GetSteeringInput()
+    if rapidez > 100 and v.atascado then
+        v.atascado = false
+        Correo.pedir(mando, "coche", "atasco ya anda, a la de " .. v.atascos)
+    end
+    if rapidez > QUIETO or math.max(gas, freno, math.abs(volante)) < 0.1 then v.atascoMs = 0 return end
+    v.atascoMs = (v.atascoMs or 0) + Vehiculos.REVISION_MS
+    if v.atascoMs < ATASCO_MS or (v.atascos or 0) >= ATASCOS then return end
+    v.atascoMs, v.atascos, v.atascado = 0, (v.atascos or 0) + 1, true
+    U.intentar("medir el atasco", function()
+        local f, s, r = v.coche.FuelComponent, v.coche.VehicleHealthComponent, v.coche.ReplicatedMovement
+        local texto = string.format("gas %.2f freno %.2f volante %.2f mano %s marcha %s despierto %s vacio %s motor %s vida %.0f gasolina %.0f respuesta %s destino a %.1f cm dormido %s",
+            gas, freno, volante, tostring(x:GetHandbrakeInput()), tostring(x:GetCurrentGear()), tostring(malla:IsAnyRigidBodyAwake()),
+            tostring(f.Empty), tostring(v.coche["EngineOn?"]), s.CurrentHealth, f.CurrentFuel, tostring(v.gasolina),
+            U.distancia(v.coche:K2_GetActorLocation(), r.Location), tostring(r.bSimulatedPhysicSleep))
+        U.log("Coche atascado: %s", texto)
+        Correo.pedir(mando, "coche", "atasco " .. texto)
+    end)
+    soltar(v.coche)
+    x:SetHandbrakeInput(false)
+    Correo.pedir(mando, "coche", "estado " .. cualEs(v.coche)) -- la respuesta repone vida, motor y gasolina
+end
+
 -- El viaje de esta PC ----------------------------------------------------------------------
 
-local function ocuparAsiento(modo, cuerpo, coche, asiento)
+-- elegido: ha cambiado de asiento con la tecla, no hace falta explicarselo.
+local function ocuparAsiento(modo, cuerpo, coche, asiento, elegido)
     if mio and not mismo(mio.coche, coche) then mio = nil end
     local antes = mio and mio.asiento or CONDUCTOR -- donde sienta el juego a todos
     mio = mio or { cuerpo = cuerpo, coche = coche, ms = 0 }
@@ -243,7 +285,7 @@ local function ocuparAsiento(modo, cuerpo, coche, asiento)
         -- El juego lo ha puesto a gastar, y ya resta lo que cuenta el invitado que conduce.
         if modo == "anfitrion" then coche.FuelComponent:StopSpendFuel() end
         exigir(coche, modo == "invitado" or llevaConductor(coche))
-        if antes == CONDUCTOR then U.aviso("Vas de pasajero: conduce quien subió primero.") end
+        if antes == CONDUCTOR and not elegido then U.aviso("Vas de pasajero. Pulsa G para cambiar de asiento.") end
     end
 end
 
@@ -339,6 +381,15 @@ local function reservar(cuerpo, mando, coche)
     return asiento
 end
 
+-- En esta PC la postura de un invitado solo avanza cuando llegan sus pasos, y al volante no manda
+-- ninguno: se quedaba de pie, congelado. Mientras va en coche avanza sola.
+local function posturaLibre(cuerpo, si)
+    U.intentar("mover la postura", function()
+        local malla = cuerpo.Mesh
+        if malla.bOnlyAllowAutonomousTickPose == si then malla.bOnlyAllowAutonomousTickPose = not si end
+    end)
+end
+
 -- sitio, giro: donde dice el invitado que se ha bajado. Sin ellos se queda donde este.
 local function terminarViaje(nombre, sitio, giro)
     local v = viajes[nombre]
@@ -353,6 +404,7 @@ local function terminarViaje(nombre, sitio, giro)
             else
                 derecho(cuerpo)
             end
+            if U.deInvitado(cuerpo) then posturaLibre(cuerpo, false) end
             local m = cuerpo.CharacterMovement
             if m.MovementMode == SIN_MOVERSE and not Heridos.estado(cuerpo) then m:SetMovementMode(ANDANDO, 0) end
         end
@@ -371,6 +423,31 @@ local function aparcar(nombre)
     g.coche.VehicleMovementComponent:SetHandbrakeInput(true)
 end
 
+-- El siguiente asiento libre, empezando por el volante. nil y el motivo si no puede.
+local function mudar(nombre)
+    local v = viajes[nombre]
+    if not v or not U.existe(v.coche) then return nil end
+    if v.asiento == CONDUCTOR and largo(v.coche.Mesh:GetPhysicsLinearVelocity(nada())) > PARADO then return nil, FRENA end
+    local ocupados = { [v.asiento] = true }
+    for quien, o in pairs(viajes) do
+        if quien ~= nombre and mismo(o.coche, v.coche) then ocupados[o.asiento] = true end
+    end
+    local asiento = not ocupados[CONDUCTOR] and CONDUCTOR or nil
+    for i = 1, ASIENTOS - 1 do
+        local n = (v.asiento - 1 + i) % ASIENTOS + 1
+        if not asiento and not ocupados[n] then asiento = n end
+    end
+    if not asiento then return nil, SIN_SITIO end
+    if v.asiento == CONDUCTOR and v.mando then aparcar(v.mando:GetFullName()) end
+    v.asiento = asiento
+    if asiento == CONDUCTOR then
+        for quien, g in pairs(guiados) do
+            if mismo(g.coche, v.coche) then guiados[quien] = nil end
+        end
+    end
+    return asiento
+end
+
 -- Sigue el camino que cuenta el invitado: su velocidad, y un poco mas o menos para ir a su sitio.
 local function seguir(g)
     if not g.hora then return end
@@ -379,6 +456,14 @@ local function seguir(g)
     x:SetBrakeInput(0)
     x:SetThrottleInput(0)
     x:SetSteeringInput(g.giro)
+    -- Con el anfitrion de pasajero, la copia exige mando y Unreal solo mira este estado: se quedaba con
+    -- el freno de mano de cuando no conducia nadie, y las ruedas de atras arrastraban.
+    if exigidos[g.coche:GetFullName()] then
+        U.intentar("soltar el freno de la copia", function()
+            local e = x.ReplicatedState
+            e.HandbrakeInput, e.BrakeInput, e.ThrottleInput, e.SteeringInput = 0, 0, 0, g.giro
+        end)
+    end
     if edad > SIN_NOTICIAS_S then g.v, g.w = { X = 0, Y = 0, Z = 0 }, 0 end
     edad = math.min(edad, 0.3)
     local l, r, rapidez = g.coche:K2_GetActorLocation(), g.coche:K2_GetActorRotation(), largo(g.v)
@@ -431,6 +516,14 @@ local function giros(n, i) return { Pitch = n[i], Yaw = n[i + 1], Roll = n[i + 2
 
 local pedidos = {}
 
+local function darAsiento(mando, cuerpo, coche, asiento, cual)
+    sentar(cuerpo, coche, asiento)
+    posturaLibre(cuerpo, true)
+    local gasolina, vida = enteros(coche)
+    if asiento == CONDUCTOR then guiados[mando:GetFullName()] = { mando = mando, coche = coche, ultima = gasolina } end
+    Correo.enviar(mando, { { MENSAJE, ASIENTO + asiento + 32 * (cual + 256 * (gasolina + 128 * vida)), coche } }, false, true)
+end
+
 function pedidos.subir(mando, texto)
     local cual, clase, resto = texto:match("^(%d%d?%d?) ([%w_]+) (.+)$")
     local n, cuerpo = resto and numeros(resto, 3), mando:K2_GetPawn()
@@ -444,11 +537,19 @@ function pedidos.subir(mando, texto)
         return Correo.enviar(mando, { { MENSAJE, porque + 32 * cual } }, false, true)
     end
     fiarse(cuerpo, false) -- desde aqui lo mueve el coche, no lo que diga su PC
-    sentar(cuerpo, coche, asiento)
-    local gasolina, vida = enteros(coche)
-    if asiento == CONDUCTOR then guiados[mando:GetFullName()] = { mando = mando, coche = coche, ultima = gasolina } end
-    Correo.enviar(mando, { { MENSAJE, ASIENTO + asiento + 32 * (cual + 256 * (gasolina + 128 * vida)), coche } }, false, true)
+    darAsiento(mando, cuerpo, coche, asiento, cual)
 end
+
+function pedidos.cambiar(mando, texto)
+    local cual, cuerpo = tonumber(texto:match("^%d%d?%d?$")), mando:K2_GetPawn()
+    if not cual or cual > NUMEROS or not U.deInvitado(cuerpo) or not vivo(cuerpo) or Heridos.estado(cuerpo) then return end
+    local nombre = cuerpo:GetFullName()
+    local asiento, porque = mudar(nombre)
+    if asiento then return darAsiento(mando, cuerpo, viajes[nombre].coche, asiento, cual) end
+    if porque then Correo.enviar(mando, { { MENSAJE, porque + 32 * cual } }, false, true) end
+end
+
+function pedidos.atasco(_, texto) U.log("Coche de un invitado: %s", (texto:sub(1, 300):gsub("%c", " "))) end
 
 local function enviarEstado(mando, coche)
     local gasolina, vida = enteros(coche)
@@ -665,9 +766,24 @@ local MOTIVOS = {
     [HERIDO] = "Estás herido: no puedes subir.",
 }
 
+local NO_CAMBIA = {
+    [SIN_SITIO] = "No hay otro asiento libre.",
+    [FRENA] = "Frena antes de cambiar de asiento.",
+}
+
 local function otroReloj(coche) -- si se habia vaciado esta parado; dos gastarian el doble
     coche.FuelComponent:StopSpendFuel()
     coche.FuelComponent:StartFuelSpend()
+end
+
+-- Al subir por la puerta, el juego lo sienta al volante y prepara el coche. Al cambiar de asiento no.
+local function prepararVolante(coche, asiento)
+    local x = coche.VehicleMovementComponent
+    x:SetThrottleInput(0)
+    x:SetSteeringInput(0)
+    x:SetBrakeInput(0)
+    x:SetHandbrakeInput(asiento ~= CONDUCTOR)
+    if asiento == CONDUCTOR then otroReloj(coche) else coche.FuelComponent:StopSpendFuel() end
 end
 
 -- La suya va siempre un poco por debajo: solo cambia si alguien ha echado un bidon.
@@ -693,6 +809,7 @@ function Vehiculos.alMensaje(valor, coche, mando)
         return
     end
     if not mio or resto % 256 ~= mio.numero then return end
+    if NO_CAMBIA[que] then return U.aviso(NO_CAMBIA[que]) end -- sigue donde estaba
     local cuerpo = mio.cuerpo
     if MOTIVOS[que] then
         local viejo = mio.coche
@@ -709,7 +826,27 @@ function Vehiculos.alMensaje(valor, coche, mando)
         ponerVida(mio.coche, vida)
         if asiento == CONDUCTOR then otroReloj(mio.coche) end
     end)
-    ocuparAsiento("invitado", cuerpo, mio.coche, asiento)
+    local cambia = mio.pidio ~= nil
+    ocuparAsiento("invitado", cuerpo, mio.coche, asiento, cambia)
+    if cambia then prepararVolante(mio.coche, asiento) end
+end
+
+-- La tecla de cambiar de asiento. Decide el anfitrion: dos a la vez no pueden acabar en el mismo.
+function Vehiculos.cambiarAsiento(modo, mando, cuerpo)
+    if modo == "solo" or not mio or not cuerpo or not vivo(cuerpo) or Heridos.estado(cuerpo) then return end
+    if not U.existe(mio.coche) or mio.ms < MARGEN_MS or mando.bShowMouseCursor == true then return end
+    if U.reloj() - (mio.pidio or -ENTRE_CAMBIOS_S) < ENTRE_CAMBIOS_S then return end
+    if modo == "invitado" and not mio.gasolina then return end -- aun no le han contestado a la subida
+    mio.pidio = U.reloj()
+    if modo == "anfitrion" then
+        local asiento, porque = mudar(cuerpo:GetFullName())
+        if not asiento then return porque and U.aviso(NO_CAMBIA[porque]) end
+        ocuparAsiento(modo, cuerpo, mio.coche, asiento, true)
+        return prepararVolante(mio.coche, asiento)
+    end
+    numero = numero % NUMEROS + 1
+    mio.numero = numero
+    Correo.pedir(mando, "coche", "cambiar " .. numero)
 end
 
 function Vehiculos.alNacer(coche, _, _, modo)
@@ -889,6 +1026,7 @@ local function revisarViajes()
                 local coche = cocheDe(v.cuerpo)
                 local suelto = v.cuerpo.CharacterMovement.MovementMode ~= SIN_MOVERSE
                 if not coche or not mismo(coche, v.coche) or suelto then sentar(v.cuerpo, v.coche, v.asiento) end
+                posturaLibre(v.cuerpo, true)
             end)
         end
     end
@@ -955,6 +1093,7 @@ function Vehiculos.revisar(modo, mando, cuerpo)
             if despedida.quedan <= 0 or not U.existe(despedida.coche) then return acabarDespedida(mando) end
             contar(mando, despedida)
         end)
+        U.intentar("vigilar el coche", function() if mio and mio.guia then vigilarAtasco(mando, mio) end end)
     end
     lentaMs = lentaMs + Vehiculos.REVISION_MS
     if lentaMs < LENTA_MS then return end

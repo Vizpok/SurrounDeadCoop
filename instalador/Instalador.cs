@@ -19,7 +19,7 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("Instalador de SurrounDeadCoop")]
 [assembly: AssemblyProduct("SurrounDeadCoop")]
 [assembly: AssemblyDescription("Mod cooperativo no oficial para SurrounDead")]
-[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyVersion("1.4.0.0")]
 
 class Aviso : Exception { public Aviso(string t) : base(t) { } }
 

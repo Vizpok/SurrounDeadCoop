@@ -1,28 +1,35 @@
 -- Como le va el juego a cada invitado: imagenes por segundo de su PC, si avanza mas despacio de
 -- lo que deberia y que version del mod tiene. Lo cuenta el, y el anfitrion lo apunta en UE4SS.log
 -- y avisa si las versiones no coinciden, que es una causa habitual de tirones.
+--
+-- Ademas, diez segundos de cada minuto mira imagen a imagen cuanto se ha movido de verdad: la
+-- velocidad del juego no se entera de que algo lo ha devuelto atras.
 local U = require("util")
 local Correo = require("correo")
 
 local Estado = {}
-Estado.VERSION = "1.3.0" -- la misma que version.txt
+Estado.VERSION = "1.4.0" -- la misma que version.txt
 Estado.REVISION_MS = 250
+Estado.CADA_IMAGEN_MS = 1 -- UE4SS mira sus relojes una vez por imagen
 
 local ENVIO_MS = 10000
 local ANOTAR_MS = 60000
 local SIN_DATOS_MS = 45000
 local ANDANDO, PASO_MINIMO = 1, 100
+local MIRAR_S, CADA_S = 10, 60
+local ATRAS = 5 -- cm en contra de su marcha: algo lo ha recolocado
 
 local tiempo, muestras        -- invitado: suma de lo que dura cada imagen, y cuantas
 local pedida, avanzada        -- invitado: velocidad que deberia llevar y la que lleva
 local faltaMs
+local paso                    -- invitado: lo que va midiendo: { desde, peor, camino, debido, saltos, cuerpo, x, y }
 local datos                   -- anfitrion: [nombre del mando] = { jugador, fps, ritmo, version, ms, avisado }
 
 local function vaciar() tiempo, muestras, pedida, avanzada = 0, 0, 0, 0 end
 
 function Estado.reiniciar()
     vaciar()
-    faltaMs, datos = ENVIO_MS, {}
+    faltaMs, datos, paso = ENVIO_MS, {}, nil
 end
 Estado.reiniciar()
 
@@ -42,6 +49,39 @@ local function medir(mando, cuerpo)
     Correo.pedir(mando, "estado", string.format("%.0f %.0f %s", muestras / tiempo, ritmo, Estado.VERSION))
     vaciar()
     faltaMs = ENVIO_MS
+end
+
+-- Una vez por imagen.
+local function medirPaso(mando, cuerpo)
+    local ahora = U.reloj()
+    if not paso or ahora - paso.desde >= CADA_S then paso = { desde = ahora, peor = 0, camino = 0, debido = 0, saltos = 0 } end
+    if paso.enviado then return end
+    if ahora - paso.desde >= MIRAR_S then
+        paso.enviado = true
+        if paso.debido < 10 * PASO_MINIMO then return end -- casi no ha andado: no dice nada
+        return Correo.pedir(mando, "marcha", string.format("%.0f %.0f %.0f", 1000 * paso.peor,
+            math.max(0, 100 * paso.camino / paso.debido), paso.saltos))
+    end
+    local s = U.buscar("/Script/Engine.Default__GameplayStatics"):GetWorldDeltaSeconds(mando)
+    paso.peor = math.max(paso.peor, s)
+    local m, sitio, nombre = cuerpo.CharacterMovement, cuerpo:K2_GetActorLocation(), cuerpo:GetFullName()
+    local x, y = sitio.X, sitio.Y
+    local vx, vy = m.Velocity.X, m.Velocity.Y
+    local v = math.sqrt(vx * vx + vy * vy)
+    if m.MovementMode == ANDANDO and v > PASO_MINIMO then
+        if paso.cuerpo == nombre then
+            local avance = ((x - paso.x) * vx + (y - paso.y) * vy) / v
+            paso.camino, paso.debido = paso.camino + avance, paso.debido + v * s
+            if avance < -ATRAS then paso.saltos = paso.saltos + 1 end
+        end
+        paso.cuerpo, paso.x, paso.y = nombre, x, y
+    else
+        paso.cuerpo = nil
+    end
+end
+
+function Estado.cadaImagen(modo, mando, cuerpo)
+    if modo == "invitado" and mando and cuerpo then medirPaso(mando, cuerpo) end
 end
 
 -- Anfitrion ------------------------------------------------------------------------------
@@ -69,9 +109,15 @@ local function alRecibir(mando, texto)
     end
 end
 
+local function alRecibirMarcha(mando, texto)
+    local peor, avance, saltos = texto:match("^(%d+) (%d+) (%d+)$")
+    if not peor or #texto > 40 then return end
+    ficha(mando).marcha = string.format("; en 10 s andando: avance real %s %%, %s saltos atrás, peor imagen %s ms", avance, saltos, peor)
+end
+
 local function texto(d)
     if not d.fps then return d.jugador .. ": sin datos" end
-    return string.format("%s: %d fps, avanza al %d %% de su velocidad, versión %s", d.jugador, d.fps, d.ritmo, d.version)
+    return string.format("%s: %d fps, avanza al %d %% de su velocidad, versión %s%s", d.jugador, d.fps, d.ritmo, d.version, d.marcha or "")
 end
 
 local function vigilar(invitados)
@@ -92,7 +138,10 @@ local function vigilar(invitados)
     end
 end
 
-function Estado.enganchar() Correo.atender("estado", alRecibir) end
+function Estado.enganchar()
+    Correo.atender("estado", alRecibir)
+    Correo.atender("marcha", alRecibirMarcha)
+end
 
 function Estado.revisar(modo, invitados, conCuerpoPropio)
     if modo == "anfitrion" then vigilar(invitados)

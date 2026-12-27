@@ -21,6 +21,8 @@ local Agua = require("agua")
 local Equipo = require("equipo")
 local Interaccion = require("interaccion")
 local Vehiculos = require("vehiculos")
+local Mochilas = require("mochilas")
+local MiProgreso = require("miprogreso")
 local Conexion = require("conexion")
 local Pantallas = require("pantallas")
 
@@ -70,7 +72,7 @@ local function alNacer(acciones)
             local accion = acciones[clasificar(clase, ruta)]
             if not accion then return end
             local modo = U.modo(actor)
-            if modo == "solo" then return end -- la partida individual no se toca
+            if modo == "solo" and clasificar(clase, ruta) ~= "valle" then return end -- la partida individual no se toca
             accion(actor, clase, ruta, modo)
         end)
     end
@@ -145,6 +147,12 @@ if Config.CONEXION then
         end
     end
     Conexion.engancharNiveles()
+    if Config.GUARDAR_INVITADOS then
+        Conexion.enganchar()
+        LoopInGameThreadWithDelay(MiProgreso.REVISION_MS, function()
+            U.intentar("guardar tu progreso", Conexion.guardarProgreso)
+        end)
+    end
     Movimiento.engancharMensajes()
     Combate.enganchar()
     Inventario.enganchar()
@@ -158,7 +166,7 @@ if Config.CONEXION then
     LoopInGameThreadWithDelay(Ganchos.REVISION_MS, function()
         U.intentar("revisar avisos del juego", function()
             local modo = Conexion.estado().modo
-            if modo ~= "solo" then Ganchos.revisar(modo) end
+            Ganchos.revisar(modo) -- en "solo" hay uno: el de guardar
         end)
     end)
     LoopInGameThreadWithDelay(Puertas.REVISION_MS, function()
@@ -177,6 +185,9 @@ if Config.CONEXION then
         U.intentar("revisar el estado", function()
             Estado.revisar(Conexion.estado().modo, Conexion.invitados(), Conexion.conCuerpoPropio)
         end)
+    end)
+    LoopInGameThreadWithDelay(Estado.CADA_IMAGEN_MS, function()
+        U.intentar("medir el paso", function() if Conexion.soyInvitado() then Estado.cadaImagen(Conexion.propio()) end end)
     end)
     LoopInGameThreadWithDelay(Movimiento.REVISION_MS, Conexion.revisarMovimiento)
     LoopInGameThreadWithDelay(Conexion.REVISION_MS, Conexion.revisar)
@@ -215,6 +226,9 @@ if Config.CONEXION then
     tecla(Key.F9, "crear partida", Conexion.crear)
     tecla(Key.F10, "unirse", function() Conexion.unirse() end)
     tecla(Key.F11, "forzar personaje", Conexion.forzarPersonaje)
+    if Config.VEHICULOS then
+        tecla(Key.G, "cambiar de asiento", function() Vehiculos.cambiarAsiento(Conexion.propio()) end, true)
+    end
 
     if Config.PANTALLAS then
         U.alAvisar = Pantallas.avisar
@@ -278,6 +292,7 @@ RegisterKeyBind(Key.F8, { ModifierKey.CONTROL }, function()
     U.log(Estado.resumen())
     U.log(Agua.resumen())
     U.log(Ganchos.resumen())
+    U.log(Mochilas.resumen())
     U.log(Conexion.resumen())
 end)
 

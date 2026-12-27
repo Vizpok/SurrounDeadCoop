@@ -28,16 +28,21 @@ local HUECO_SUAVE, HUECO_MAXIMO = 600, 900
 -- Medidas del cuerpo que usa el juego: de pie y al saltar una valla o trepar.
 local ANCHO, ALTO, ANCHO_TREPANDO, ALTO_TREPANDO = 30, 82, 15, 30
 local TREPAR_MAXIMO_MS = 3500 -- si dura mas, se perdio el aviso de que ya habia terminado
+local RITMO_DEL_GIRO = "RotationYawTimeline_Yaw_4446BE074AC61F8DB39CFE97B47049A9" -- de 0 a 1
 
 local dicho   -- invitado: lo ultimo que conto
 local mia     -- invitado: { nombre, actual, recientes = { [velocidad] = true }, espera }
 local pedidas -- anfitrion: [nombre del mando] = { mando, andar, agachado }
 local ritmos  -- anfitrion: [nombre del mando] = { cuerpo, base, puesta, puntos, espera, veces }
 local ecos
+local giro       -- invitado: el giro del golpe en curso: { nombre, desde, falta }
 local encogidoMs -- invitado: cuanto lleva trepando; nil si no
 local enganchado = false
 
-function Movimiento.reiniciar() dicho, mia, encogidoMs, pedidas, ritmos, ecos = nil, nil, nil, {}, {}, 0 end
+function Movimiento.reiniciar()
+    dicho, mia, encogidoMs, giro = nil, nil, nil, nil
+    pedidas, ritmos, ecos = {}, {}, 0
+end
 Movimiento.reiniciar()
 
 -- Invitado --------------------------------------------------------------------
@@ -116,12 +121,33 @@ local function alRodar(cuerpo)
     cuerpo:K2_SetActorRotation({ Pitch = 0, Yaw = math.deg(math.atan(v.Y, v.X)), Roll = 0 }, false)
 end
 
+-- Al golpear, empujar o pisar, el juego gira el cuerpo poco a poco hacia donde se mira, tambien solo
+-- en la PC del anfitrion. Aqui se repite el mismo giro, con el mismo ritmo.
+local function alEmpezarGiro(cuerpo, hacia)
+    if not cuerpo:IsLocallyControlled() then return end
+    local desde = cuerpo:K2_GetActorRotation().Yaw
+    giro = { nombre = cuerpo:GetFullName(), desde = desde, falta = (hacia:get() - desde + 180) % 360 - 180 }
+end
+
+local function alGirar(cuerpo)
+    if not giro or giro.nombre ~= cuerpo:GetFullName() then return end
+    local r = cuerpo:K2_GetActorRotation()
+    cuerpo:K2_SetActorRotation({ Pitch = r.Pitch, Yaw = giro.desde + giro.falta * cuerpo[RITMO_DEL_GIRO], Roll = r.Roll }, false)
+end
+
 -- El juego encoge el cuerpo para pasar la valla solo donde manda: en la PC del invitado seguia
--- entero, chocaba con ella y el anfitrion lo arrastraba.
+-- entero, chocaba con ella y el anfitrion lo arrastraba. Y lo pone de cara a ella solo en la suya.
 local function alCambiarDeMedida(cuerpo, _, alto)
     if not U.esMio(cuerpo) then return end
     local encoge = alto:get() < ALTO
     encogidoMs = encoge and 0 or nil
+    if encoge then
+        U.intentar("ponerse de cara a la valla", function()
+            local n, r = cuerpo["Wall Normal"], cuerpo:K2_GetActorRotation()
+            if n.X == 0 and n.Y == 0 then return end
+            cuerpo:K2_SetActorRotation({ Pitch = r.Pitch, Yaw = math.deg(math.atan(-n.Y, -n.X)), Roll = r.Roll }, false)
+        end)
+    end
     cuerpo.CapsuleComponent:SetCapsuleSize(encoge and ANCHO_TREPANDO or ANCHO, encoge and ALTO_TREPANDO or ALTO, true)
 end
 
@@ -147,10 +173,25 @@ local function aplicar(p, cuerpo)
     if math.abs(m.MaxWalkSpeedCrouched - p.agachado) > 0.5 then m.MaxWalkSpeedCrouched = p.agachado end
 end
 
+-- El balanceo de apuntar va siempre a la camara del jugador 0 de cada PC: cuando apuntaba otro, al
+-- invitado se le movia la vista sola. Se corta, y si el tambien apunta se le devuelve el suyo.
+local function alApuntarOtro(cuerpo)
+    if cuerpo:IsLocallyControlled() then return end
+    local g = U.buscar("/Script/Engine.Default__GameplayStatics")
+    g:GetPlayerCameraManager(cuerpo, 0):StopAllCameraShakes(true)
+    local yo = g:GetPlayerController(cuerpo, 0):K2_GetPawn()
+    if U.esPersonaje(yo) and (yo["IsADS?"] == true or yo["HipFire?"] == true) then
+        yo:CameraShake(yo["PlayerUsingScope?"] == true)
+    end
+end
+
 function Movimiento.engancharMensajes()
+    Ganchos.poner("invitado", U.PERSONAJE, "MC_ADS", alApuntarOtro)
     Ganchos.poner("invitado", U.PERSONAJE, "MC_UpdateWeaponSpeed", alCambiarDeArma)
     Ganchos.poner("invitado", U.PERSONAJE, "Client_UpdateStaminaUI", alCansarse)
     Ganchos.poner("invitado", U.PERSONAJE, "Client_RollRotation", alRodar)
+    Ganchos.poner("invitado", U.PERSONAJE, "SmoothYawRotation", alEmpezarGiro)
+    Ganchos.poner("invitado", U.PERSONAJE, "RotationYawTimeline__UpdateFunc", alGirar)
     Ganchos.poner("invitado", U.PERSONAJE, "MC_SetCapsuleSize", alCambiarDeMedida)
     Correo.atender("velocidad", function(mando, texto)
         local andar, agachado = texto:match("^([%d%.]+) ([%d%.]+)$")

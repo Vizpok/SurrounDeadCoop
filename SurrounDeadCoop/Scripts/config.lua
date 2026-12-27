@@ -10,6 +10,7 @@ local Config = {
     PANTALLAS        = true, -- boton Multijugador, panel (F7) y avisos
     LISTA_JUGADORES  = true, -- quien esta en la partida y a que distancia
     VEHICULOS        = true, -- un asiento para cada uno, y el coche se mueve para todos
+    GUARDAR_INVITADOS = true, -- recuerda el equipo (en la PC del anfitrion) y el nivel de cada invitado
     MARCA_COMPANERO  = true, -- su nombre sobre la cabeza, tambien tras las paredes
 
     -- OPCIONAL, el invitado puede escribirlo en el juego: el SteamID64 del anfitrion (17

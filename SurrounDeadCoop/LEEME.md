@@ -16,6 +16,7 @@ En red local, sin los servidores de Steam: `RED_LOCAL = true` en el anfitrión y
 | Tecla | Qué hace |
 |---|---|
 | F7 | Abrir o cerrar el panel |
+| G | Dentro de un coche: cambiar de asiento |
 | Ctrl+F8 | Resumen en `UE4SS.log` |
 | Ctrl+F9, Ctrl+F10, Ctrl+F11 | Lo mismo que los botones de crear, unirse y dar personaje |
 
@@ -34,10 +35,14 @@ Se quitan con `PANTALLAS`, `LISTA_JUGADORES` y `MARCA_COMPANERO` en `Scripts/con
 - **Conexión:** abre la partida a otro jugador, lleva al invitado directo al valle y le da personaje. El juego solo sabe hacerlo con el primer jugador.
 - **Controlador de red:** el juego lo configura con un nombre que Unreal 5.6 no encuentra, y por eso no podía abrir partidas. El mod lo corrige en memoria.
 - **Partidas guardadas:** el invitado usa una ranura aparte (`CoopInvitado`) y no carga la suya. En el anfitrión, el personaje del invitado se marca para no guardarse.
+- **Equipo de los invitados:** la PC del anfitrión copia lo que lleva cada invitado cada 30 segundos, cuando se va y cuando el anfitrión vuelve al menú o cierra. Al volver a entrar en la misma partida se le devuelve lo último que llevaba, aunque el anfitrión saliera sin guardar. Por eso, si el anfitrión carga una partida más antigua, algún objeto puede salir repetido. Si el invitado muere, sus cosas quedan en el suelo como siempre. Las copias van aparte (`Coop_...sav`) y no tocan la partida del anfitrión. Se quita con `GUARDAR_INVITADOS = false`.
+- **Nivel y habilidades de los invitados:** se guardan en la PC de cada invitado, por separado para cada anfitrión. Se recuperan unos segundos después de aparecer. Su partida individual no se toca.
 - **Muertes:** el juego da por hecho que quien muere es siempre el primer jugador. El mod devuelve al anfitrión su control, sus habilidades y sus estadísticas, y crea el personaje nuevo directamente para quien lo pidió.
 - **Caer herido:** con alguien en pie, un golpe mortal no mata: el jugador se sienta en el suelo, no recibe daño y los zombis lo dejan. Si un compañero se **agacha a su lado 5 segundos**, se levanta con el 15 % de la vida. Si nadie llega en 60 segundos, muere. Dentro de un coche, o si cae el último en pie, se muere como siempre. Se ajusta en `config.lua`; manda lo que ponga el anfitrión.
 - **Aspecto de los jugadores:** el anfitrión cuenta a los demás qué cuerpo, ropa, cara y pelo lleva cada uno, y lo repite cada pocos segundos.
 - **Movimiento:** los personajes tienen prioridad en la red y el anfitrión acepta la posición que dice cada invitado. Entre desconocidos permitiría hacer trampas.
+- **Tirones de los invitados:** el juego enviaba la posición de cada personaje por dos caminos. Uno de ellos devolvía al invitado al sitio donde estaba un momento antes, varias veces por segundo. El anfitrión ya solo usa el bueno.
+- **Cámara:** cuando otro apuntaba con un arma, a los invitados se les balanceaba la vista. Ya no.
 - **Movimiento sin saltos:** cada invitado cuenta su velocidad real al anfitrión. Antes, si el anfitrión creía otra, recolocaba al personaje de golpe en cada paso. Además el juego devuelve a cada invitado sus propios cambios de velocidad con un ping de retraso; el mod descarta esos ecos.
 - **Ritmo real:** aunque las dos PCs digan la misma velocidad, un invitado puede avanzar a otra, y entonces se le veía ir a tirones: adelante y atrás en cada aviso. El anfitrión mide cuánto avanza de verdad y calcula con eso.
 - **Estado de cada invitado:** su PC cuenta cada 10 segundos sus imágenes por segundo, si va frenado y su versión del mod. Se apunta en `UE4SS.log` cada minuto, y sale un aviso si las versiones no coinciden.
@@ -49,7 +54,7 @@ Se quitan con `PANTALLAS`, `LISTA_JUGADORES` y `MARCA_COMPANERO` en `Scripts/con
 - **Experiencia:** los zombis que mata un invitado le dan experiencia a él.
 - **Construir:** el invitado puede colocar piezas y se le gastan.
 - **Mover muebles:** el juego abría el modo de mover siempre al anfitrión, lo pidiera quien lo pidiera. Ahora le sale solo a quien lo pide, y los demás ven el mueble en su sitio nuevo.
-- **Vehículos:** el juego sentaba a todos en el sitio del conductor. Los cuerpos chocaban, el coche salía volando y las dos PCs creían conducir. Ahora quien sube primero conduce, el segundo va de copiloto y otros dos detrás. Un pasajero no puede mover el coche. Para conducir él, tiene que bajar y volver a subir cuando el volante esté libre.
+- **Vehículos:** el juego sentaba a todos en el sitio del conductor. Los cuerpos chocaban, el coche salía volando y las dos PCs creían conducir. Ahora quien sube primero conduce, el segundo va de copiloto y otros dos detrás. Un pasajero no puede mover el coche. Con la tecla **G** se pasa al siguiente asiento libre, también al del conductor si está vacío.
 - **Coches que conducen los invitados:** su PC cuenta por dónde va y el anfitrión lleva el coche por el mismo camino, así que lo ven moverse todos.
 - **Coches fantasma:** la PC de cada invitado creaba coches al azar que nadie más veía. Al subirse a uno, los demás lo veían sentado en el aire. El mod los quita. 
 - **Gasolina, reparación y compra de coches:** valen las del anfitrión. Si un invitado conduce, echa un bidón o repara, cuenta para todos. Si compra un coche al vendedor, se le cobra y aparece para todos (el juego le enseña un instante "Not enough money"; después sale el aviso bueno).
@@ -68,7 +73,7 @@ Se quitan con `PANTALLAS`, `LISTA_JUGADORES` y `MARCA_COMPANERO` en `Scripts/con
 - **Ataques a la vista:** el invitado ve los ataques, empujones y golpes recibidos de zombis y jefes. El daño lo decide solo el anfitrión: en la PC del invitado se anula el golpe que va dentro de la animación. Si no se pudiera anular, el mod no muestra la animación y avisa en el registro.
 
 ## Qué no hace
-- El invitado no conserva nada: empieza con el equipo de una partida nueva, y al salir lo pierde todo.
+- Los invitados no conservan la salud, el hambre, el sitio donde estaban, las misiones ni la barra rápida. Si la PC del anfitrión se apaga de golpe, pueden perder hasta 30 segundos de equipo.
 - Las armas de los invitados no se desgastan al usarlas, y sus pilas no se gastan en la pantalla.
 - Los demás invitados no ven volar las granadas que lanza otro. El efecto sí es el mismo para todos.
 - Los invitados no pueden cambiar el nombre de un contenedor, recogerlo con cosas dentro ni dormir en una cama.
@@ -95,6 +100,9 @@ Se quitan con `PANTALLAS`, `LISTA_JUGADORES` y `MARCA_COMPANERO` en `Scripts/con
 | `Scripts/puertas.lua` | Puertas con cerradura y teclados |
 | `Scripts/mundo.lua` | Experiencia, construir, mover muebles y camas |
 | `Scripts/vehiculos.lua` | Asientos de los coches y coches que conducen los invitados |
+| `Scripts/mochilas.lua` | Guarda y devuelve el equipo de los invitados (anfitrión) |
+| `Scripts/miprogreso.lua` | Guarda y devuelve el nivel y las habilidades (invitado) |
+| `Scripts/archivo.lua` | Archivos pequeños a prueba de cortes |
 | `Scripts/estado.lua` | Imágenes por segundo y versión de cada invitado |
 | `Scripts/medico.lua` | Hemorragias, medicinas y huesos rotos |
 | `Scripts/agua.lua` | Nadar y oxígeno del invitado |
@@ -134,13 +142,16 @@ En partida individual el mod no cambia los objetos uno a uno, pero sí deja acti
 - En partida individual no se dibuja nada, los objetos no cambian y se puede guardar.
 
 ## Lo que hay que confirmar con dos jugadores
+- **Que los invitados andan sin tirones.** En `UE4SS.log` del anfitrión, la línea de cada invitado dice "avance real": debe estar cerca del 100 %, con 0 saltos atrás.
+- **Que los invitados recuperan su equipo y su nivel.** Salir, volver a entrar y comparar. En el Ctrl+F8 del anfitrión, la línea "equipo de los invitados" cuenta las copias y no debe decir PARADO.
+- Que un invitado puede conducir un coche que antes llevaba el anfitrión, y que la tecla G cambia de asiento.
 - Que con ping alto los invitados juegan con fluidez, y que la conexión aguanta con una horda cerca.
 - Que las puertas quedan igual en todas las PCs, y que una tarjeta se gasta una sola vez.
 - Que los invitados reciben la madera, la piedra y el agua, sin repetidos ni copias que desaparecen.
 - Que pueden usar ganzúas, granadas, linterna y visión nocturna.
 - Que colocan piezas, se les gastan, y suben de experiencia al matar zombis.
 - Que nadan sin saltos en la superficie y ven el oxígeno, y que la tecla M abre su mapa.
-- En el Ctrl+F8, la línea "avisos del juego" dice cuáles se han puesto. En partida individual deben ser 0.
+- En el Ctrl+F8, la línea "avisos del juego" dice cuáles se han puesto. En partida individual debe haber 1 (el de guardar).
 - Que la ropa y la cara se ven bien en las otras PCs, también al cambiarse.
 - Que los demás se mueven con fluidez en la pantalla del anfitrión. En su Ctrl+F8, "velocidades recibidas" debe tener una por invitado.
 - Que los invitados pueden usar armas y herramientas, también el cuchillo inicial. En su Ctrl+F8 deben subir "leidas del inventario" o "supuestas" (lo equipado).
